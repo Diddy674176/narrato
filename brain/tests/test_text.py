@@ -78,3 +78,20 @@ class Files(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Expression(unittest.TestCase):
+    def test_delivery(self):
+        from narrato_brain.expression import plan
+
+        lines = plan('"Run!" she shouted.\n\nShe whispered goodbye...\n\n* * *\n\nMorning came. It was calm.')
+        by_text = {ln.text: ln for ln in lines}
+        self.assertGreater(by_text['"Run!" she shouted.'].speed, 1.0)
+        self.assertLess(by_text["She whispered goodbye..."].speed, 1.0)
+        self.assertGreaterEqual(by_text["She whispered goodbye..."].pause, 1.6)  # scene break after
+        self.assertNotIn("* * *", by_text)
+
+    def test_flat_mode(self):
+        from narrato_brain.expression import plan
+
+        self.assertTrue(all(ln.speed == 1.0 for ln in plan("Hi! Bye.", expressive=False)))

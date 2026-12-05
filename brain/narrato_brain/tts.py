@@ -49,8 +49,8 @@ class Engine:
 # ------------------------------------------------------------------ kokoro
 
 KOKORO_LABELS = {
-    "af_heart": "Heart (warm female, best rated)",
-    "af_bella": "Bella (audiobook female)",
+    "af_heart": "★ Heart (warm female, best rated)",
+    "af_bella": "★ Bella (audiobook female)",
     "af_nicole": "Nicole (soft, close female)",
     "af_sarah": "Sarah (calm female)",
     "af_aoede": "Aoede (elegant female)",
@@ -104,6 +104,7 @@ class KokoroEngine(Engine):
 
     def speak(self, text: str, voice: str, speed: float) -> np.ndarray:
         lang = KOKORO_LANG.get(voice[:1], "en-us")
+        speed = max(0.5, min(2.0, speed))
         samples, sr = self._k.create(text, voice=voice, speed=speed, lang=lang)
         self.sample_rate = sr
         return np.asarray(samples, dtype=np.float32)

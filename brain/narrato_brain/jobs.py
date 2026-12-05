@@ -12,7 +12,8 @@ from pathlib import Path
 
 from .audio import Mp3Writer, id3_tag
 from .extract import load_book
-from .tts import Engine, sentence_pieces
+from .expression import Line, plan
+from .tts import Engine
 
 
 def safe_name(s: str, limit: int = 60) -> str:
@@ -192,24 +193,25 @@ class Library:
             done_words = sum(c["words"] for c in m["chapters"][:i])
             fname = f"{str(i + 1).zfill(digits)} - {safe_name(ch['title'], 50)}.mp3"
             part = folder / (fname + ".part")
-            pieces = sentence_pieces(ch["_text"]) or [(ch["title"], True)]
+            lines = plan(ch["_text"], m.get("expressive", True)) or [Line(ch["title"], 1.0, 0.7)]
             # Speak the chapter title first, then the text.
             first_line = ch["_text"].lstrip().split("\n", 1)[0]
             if not (len(first_line) < 80 and first_line[:12].lower() == ch["title"][:12].lower()):
-                pieces = [(ch["title"], True)] + pieces
+                lines = [Line(ch["title"], 0.95, 1.0)] + lines
             writer = None
             words_here = 0
             last_save = 0.0
-            for text, para_end in pieces:
+            for line in lines:
                 if book_id in self._cancel:
                     raise _Cancelled()
-                audio = self.engine.speak(text, m["voice"], float(m["speed"]))
+                text = line.text
+                audio = self.engine.speak(text, m["voice"], float(m["speed"]) * line.speed)
                 if writer is None:
                     tag = id3_tag(ch["title"], m["title"], m.get("author"), i + 1, n)
                     writer = Mp3Writer(part, self.engine.sample_rate, tag)
                     writer.silence(0.4)
                 writer.write(audio)
-                writer.silence(0.7 if para_end else 0.25)
+                writer.silence(line.pause)
                 words_here += len(text.split())
                 now = time.time()
                 if now - last_save > 2:
