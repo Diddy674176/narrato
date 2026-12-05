@@ -103,10 +103,34 @@ def split_chapters(text: str, fallback_title: str, part_words: int = 5000) -> li
                 continue
             chapters.append(Chapter(title, body))
         chapters = [c for c in chapters if c.text.strip()]
+        chapters = _tidy_headings(chapters)
         if chapters:
             return _split_long(chapters, part_words * 2)
 
     return _parts(text, fallback_title, part_words)
+
+
+def _tidy_headings(chapters: list[Chapter]) -> list[Chapter]:
+    """Fold "BOOK ONE"/"PART TWO" title pages into the next chapter, and a short
+    subtitle line ("Max") into the chapter's name."""
+    out: list[Chapter] = []
+    carry = ""
+    for c in chapters:
+        body = c.text.strip()
+        words = len(body.split())
+        if words < 30 and re.match(r"(book|part|volume)\b", c.title, re.I):
+            carry += f"{c.title}. {' '.join(body.split())}.\n\n" if body else f"{c.title}.\n\n"
+            continue
+        first, _, rest = body.partition("\n")
+        if rest and len(first.split()) <= 4 and not re.search(r"[.,!?;:\"“”]", first):
+            c = Chapter(f"{c.title.rstrip()}: {first.strip()}", rest.strip())
+        if carry:
+            c = Chapter(c.title, carry + c.text)
+            carry = ""
+        out.append(c)
+    if carry and out:
+        out[-1].text += "\n\n" + carry
+    return out
 
 
 def _parts(text: str, title: str, part_words: int) -> list[Chapter]:
@@ -143,6 +167,48 @@ def _split_long(chapters: list[Chapter], max_words: int) -> list[Chapter]:
 
 # ---------------------------------------------------------------- formats
 
+_PAGE_NUM = re.compile(r"\s*(page\s*)?\d{1,4}\s*", re.I)
+
+
+def _strip_page_furniture(page: str) -> str:
+    """Remove running headers and page numbers.
+
+    Books typically print "BOOK TITLE  12" or "CHAPTER ONE  13" at the top of
+    each page. Read aloud, that would interrupt a sentence on every page.
+    """
+    lines = [ln for ln in page.split("\n")]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    # header text followed by a page number: "UNMEASURED\n6"
+    if len(lines) >= 2 and _PAGE_NUM.fullmatch(lines[1]) and len(lines[0].strip()) <= 60:
+        lines = lines[2:]
+    # page number first: "7\nPROLOGUE ..."
+    elif lines and _PAGE_NUM.fullmatch(lines[0]):
+        lines = lines[1:]
+    # page number at the bottom
+    while lines and (not lines[-1].strip() or _PAGE_NUM.fullmatch(lines[-1])):
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _rebuild_paragraphs(text: str) -> str:
+    """PDF text has a line break at the end of every printed line. A line that
+    ends a sentence and stops well short of the full width ends a paragraph."""
+    lines = text.split("\n")
+    lengths = sorted(len(ln) for ln in lines if len(ln.strip()) > 20)
+    if not lengths:
+        return text
+    full = lengths[int(len(lengths) * 0.7)]
+    out = []
+    for ln in lines:
+        out.append(ln)
+        t = ln.rstrip()
+        short = len(t) < full * 0.8
+        if not t or _looks_like_heading(t) or (short and re.search(r"[.!?…:\"”’)*]$", t)):
+            out.append("")
+    return "\n".join(out)
+
+
 def _pdf(path: Path, shown: Path) -> Book:
     from pypdf import PdfReader
 
@@ -153,12 +219,8 @@ def _pdf(path: Path, shown: Path) -> Book:
             pages.append(page.extract_text() or "")
         except Exception:  # a single broken page should not sink the book
             pages.append("")
-    # Drop lines that are just page numbers.
-    cleaned = []
-    for pg in pages:
-        lines = [ln for ln in pg.split("\n") if not re.fullmatch(r"\s*(page\s*)?\d{1,4}\s*", ln, re.I)]
-        cleaned.append("\n".join(lines))
-    text = clean_text("\n\n".join(cleaned))
+    cleaned = [_strip_page_furniture(pg) for pg in pages]
+    text = clean_text(_rebuild_paragraphs("\n".join(cleaned)))
     if len(text.split()) < 20 and len(reader.pages) > 2:
         raise UnsupportedFile(
             "This PDF looks like scanned pictures of pages, so there is no text to read. "
