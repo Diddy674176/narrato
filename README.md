@@ -12,6 +12,12 @@ Upload a book, PDF, article or photo of a page → pick a natural voice → pres
 
 A reading app for people who would rather listen. It turns almost any text into an audiobook-style listening experience using **Kokoro-82M**, a neural TTS model that runs **entirely in your browser** — no account, no API key, no per-character billing, and nothing uploaded.
 
+## Narrato Brain: make MP3 audiobooks on your PC
+
+The [`brain/`](brain/) folder is a companion program for your own PC. Send it a whole book from your
+phone and it reads it with an offline AI voice and saves MP3 chapters. When the PC is off, this app
+reads on the phone instead. See [brain/README.md](brain/README.md).
+
 ## Architecture, and one important consequence
 
 Narrato is a **static site with no backend**. That is not a shortcut; it is the design:

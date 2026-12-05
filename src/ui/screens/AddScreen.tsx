@@ -11,6 +11,7 @@ import type { ImportProgress } from '../../lib/import';
 import { detectChapters } from '../../lib/chapters';
 import { fetchDirect, fetchViaProxy, normaliseUrl } from '../../lib/import/url';
 import { Banner, ProgressBar, Spinner } from '../components/common';
+import { PcBrainCard } from '../components/PcBrainCard';
 
 type Mode = 'file' | 'paste' | 'url';
 
@@ -152,6 +153,8 @@ export function AddScreen({
       </div>
 
       <div className="container">
+        <PcBrainCard />
+
         <div className="chip-row" style={{ margin: '14px 0 18px' }}>
           {(
             [

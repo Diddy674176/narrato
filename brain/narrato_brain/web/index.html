@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0d14">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.svg">
+<title>Narrato Brain</title>
+<style>
+  :root { --bg:#0f0d14; --card:#1b1824; --line:#2c2838; --text:#f1eef7; --dim:#a39db3; --accent:#c79bff; --ok:#6fd39a; --bad:#ff8080; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:env(safe-area-inset-top) 0 140px; }
+  header { padding:20px 18px 6px; display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:22px; margin:0; flex:1; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--dim); }
+  .dot.on { background:var(--ok); } .dot.off { background:var(--bad); }
+  main { padding:0 14px; max-width:640px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin:12px 0; }
+  .drop { border:2px dashed var(--accent); text-align:center; padding:26px 12px; cursor:pointer; }
+  .drop b { display:block; font-size:18px; margin-bottom:4px; }
+  .muted { color:var(--dim); font-size:14px; }
+  label { display:block; font-size:14px; color:var(--dim); margin:12px 0 4px; }
+  select, input[type=text] { width:100%; padding:11px; border-radius:10px; border:1px solid var(--line); background:#14121b; color:var(--text); font-size:16px; }
+  input[type=range] { width:100%; }
+  button { font:inherit; border:0; border-radius:10px; padding:10px 14px; background:var(--accent); color:#1a1024; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  button.small { padding:6px 10px; font-size:14px; }
+  .book { display:flex; gap:12px; align-items:center; cursor:pointer; }
+  .book .info { flex:1; min-width:0; }
+  .book .t { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { height:6px; background:#2a2635; border-radius:3px; overflow:hidden; margin-top:6px; }
+  .bar i { display:block; height:100%; background:var(--accent); width:0; transition:width .5s; }
+  .ch { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--line); }
+  .ch:first-child { border-top:0; }
+  .ch .n { width:28px; color:var(--dim); text-align:right; font-variant-numeric:tabular-nums; }
+  .ch .name { flex:1; min-width:0; }
+  .ch.playing .name { color:var(--accent); font-weight:600; }
+  .ch.wait { opacity:.45; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  #player { position:fixed; left:0; right:0; bottom:0; background:#17141f; border-top:1px solid var(--line); padding:10px 14px calc(10px + env(safe-area-inset-bottom)); display:none; }
+  #player .now { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:6px; }
+  #player audio { width:100%; }
+  .err { color:var(--bad); }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header><span id="dot" class="dot"></span><h1>Narrato Brain</h1><span id="engine" class="muted"></span></header>
+<main>
+  <section id="login" class="card hidden">
+    <b>Enter the access code</b>
+    <p class="muted">It's shown in the Narrato Brain window on your PC.</p>
+    <input id="code" type="text" autocapitalize="characters" autocomplete="off" placeholder="e.g. K7QM2P">
+    <p><button id="codeBtn">Connect</button> <span id="codeErr" class="err"></span></p>
+  </section>
+
+  <section id="home" class="hidden">
+    <div class="card drop" id="drop">
+      <b>📚 Send a book to your PC</b>
+      <span class="muted">PDF, EPUB, TXT, DOCX, Markdown or HTML. Your PC reads it aloud and makes MP3s.</span>
+      <input id="file" type="file" class="hidden" accept=".pdf,.epub,.txt,.text,.md,.markdown,.docx,.html,.htm,application/pdf,application/epub+zip,text/plain">
+      <div id="upload" class="muted"></div>
+    </div>
+    <details class="card">
+      <summary>Voice and speed</summary>
+      <label for="voice">Voice</label>
+      <select id="voice"></select>
+      <label for="speed">Speed: <span id="speedVal">1.0×</span></label>
+      <input id="speed" type="range" min="0.7" max="1.5" step="0.05" value="1">
+      <p class="muted">Used for the next book you send. Speed here is baked into the MP3; your phone's player can still speed it up.</p>
+    </details>
+    <h3 style="margin:22px 4px 4px">Your audiobooks</h3>
+    <div id="books"></div>
+  </section>
+
+  <section id="detail" class="hidden">
+    <p><button class="ghost small" id="back">← All books</button></p>
+    <div class="card">
+      <div id="dTitle" style="font-size:20px;font-weight:700"></div>
+      <div id="dSub" class="muted"></div>
+      <div class="bar"><i id="dBar"></i></div>
+      <div class="row" style="margin-top:12px">
+        <button id="dPlay">▶ Play</button>
+        <button class="ghost" id="dZip">⬇ Download all</button>
+        <button class="ghost" id="dRetry">Try again</button>
+        <button class="ghost" id="dDel">Delete</button>
+      </div>
+      <p id="dErr" class="err"></p>
+    </div>
+    <div class="card" id="dChapters"></div>
+  </section>
+
+  <section id="offline" class="card hidden">
+    <b>Can't reach your PC</b>
+    <p class="muted">Make sure the PC is on and Narrato Brain is running, and that your phone is on the same Wi-Fi (or Tailscale is on).</p>
+    <p class="muted">PC off? Open the <a style="color:var(--accent)" href="https://diddy674176.github.io/narrato/">Narrato app</a> instead: it reads books right on your phone.</p>
+    <button id="retryConn">Try again</button>
+  </section>
+</main>
+
+<div id="player"><div class="now" id="now"></div><audio id="audio" controls preload="auto"></audio></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+if (params.get('code')) { localStorage.code = params.get('code').toUpperCase(); history.replaceState(null, '', '/'); }
+let books = [], openId = null, playing = null; // playing = {bookId, index}
+const fmtTime = (s) => { s = Math.round(s || 0); if (s < 60) return "under a minute"; const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return h ? `${h} h ${m} min` : `${m} min`; };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'X-Access-Code': localStorage.code || '', ...(opts.headers || {}) } });
+  if (res.status === 401) { show('login'); throw new Error('code'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+function show(which) {
+  for (const id of ['login', 'home', 'detail', 'offline']) $(id).classList.toggle('hidden', id !== which);
+}
+function audioUrl(b, file) { return `/api/books/${b.id}/audio/${encodeURIComponent(file)}?code=${encodeURIComponent(localStorage.code || '')}`; }
+
+async function connect() {
+  try {
+    const h = await fetch('/api/health').then(r => r.json());
+    $('dot').className = 'dot on'; $('engine').textContent = h.engine;
+    const v = await api('/api/voices');
+    const sel = $('voice'); sel.innerHTML = '';
+    for (const voice of v.voices) {
+      const o = document.createElement('option'); o.value = voice.id; o.textContent = voice.label; sel.appendChild(o);
+    }
+    sel.value = localStorage.voice && v.voices.some(x => x.id === localStorage.voice) ? localStorage.voice : v.default;
+    await refresh();
+    show(openId ? 'detail' : 'home');
+  } catch (e) {
+    if (e.message === 'code') return;
+    $('dot').className = 'dot off'; show('offline');
+  }
+}
+
+async function refresh() {
+  const data = await api('/api/books');
+  books = data.books;
+  renderList();
+  if (openId) renderDetail();
+}
+
+function statusText(b) {
+  if (b.status === 'done') return `Ready · ${fmtTime(b.seconds)} · ${b.chapters.length} chapters`;
+  if (b.status === 'failed') return 'Something went wrong';
+  if (b.status === 'queued') return 'Waiting its turn…';
+  const pct = Math.round(b.progress * 100);
+  return `Making audio ${pct}%` + (b.eta ? ` · about ${fmtTime(b.eta)} left` : '') + (b.chapters.some(c => c.file) ? ' · you can start listening' : '');
+}
+
+function renderList() {
+  const el = $('books');
+  if (!books.length) { el.innerHTML = '<p class="muted" style="padding:0 4px">Nothing yet. Send a book above.</p>'; return; }
+  el.innerHTML = '';
+  for (const b of books) {
+    const d = document.createElement('div'); d.className = 'card book';
+    d.innerHTML = `<div style="font-size:28px">${b.status === 'done' ? '🎧' : b.status === 'failed' ? '⚠️' : '⏳'}</div>
+      <div class="info"><div class="t"></div><div class="muted s"></div><div class="bar"><i style="width:${b.progress*100}%"></i></div></div>`;
+    d.querySelector('.t').textContent = b.title;
+    d.querySelector('.s').textContent = statusText(b);
+    d.onclick = () => { openId = b.id; renderDetail(); show('detail'); window.scrollTo(0, 0); };
+    el.appendChild(d);
+  }
+}
+
+function renderDetail() {
+  const b = books.find(x => x.id === openId);
+  if (!b) { openId = null; show('home'); return; }
+  $('dTitle').textContent = b.title;
+  $('dSub').textContent = (b.author ? b.author + ' · ' : '') + statusText(b);
+  $('dBar').style.width = (b.progress * 100) + '%';
+  $('dErr').textContent = b.error || '';
+  $('dRetry').classList.toggle('hidden', b.status !== 'failed');
+  $('dZip').classList.toggle('hidden', !b.chapters.some(c => c.file));
+  const el = $('dChapters'); el.innerHTML = '';
+  if (!b.chapters.length) el.innerHTML = '<p class="muted">Reading the book…</p>';
+  b.chapters.forEach((c, i) => {
+    const row = document.createElement('div');
+    const isPlaying = playing && playing.bookId === b.id && playing.index === i;
+    row.className = 'ch' + (c.file ? '' : ' wait') + (isPlaying ? ' playing' : '');
+    row.innerHTML = `<span class="n">${i + 1}</span><span class="name"></span><span class="muted">${c.file ? fmtTime(c.seconds) : '…'}</span>`;
+    row.querySelector('.name').textContent = c.title;
+    if (c.file) {
+      row.style.cursor = 'pointer';
+      row.onclick = () => play(b.id, i, 0);
+      const dl = document.createElement('a'); dl.textContent = '⬇'; dl.style.color = 'var(--dim)'; dl.style.textDecoration = 'none';
+      dl.href = audioUrl(b, c.file) + '&download=1'; dl.onclick = (e) => e.stopPropagation();
+      row.appendChild(dl);
+    }
+    el.appendChild(row);
+  });
+}
+
+function savedSpot(bookId) { try { return JSON.parse(localStorage['pos_' + bookId]); } catch { return null; } }
+
+function play(bookId, index, at) {
+  const b = books.find(x => x.id === bookId); const c = b && b.chapters[index];
+  if (!c || !c.file) return;
+  playing = { bookId, index };
+  const a = $('audio');
+  a.src = audioUrl(b, c.file);
+  a.onloadedmetadata = () => { if (at) a.currentTime = at; };
+  a.play().catch(() => {});
+  $('player').style.display = 'block';
+  $('now').textContent = `${b.title} · ${index + 1}. ${c.title}`;
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: c.title, album: b.title, artist: b.author || 'Narrato' });
+    navigator.mediaSession.setActionHandler('nexttrack', () => play(bookId, index + 1, 0));
+    navigator.mediaSession.setActionHandler('previoustrack', () => play(bookId, Math.max(0, index - 1), 0));
+    navigator.mediaSession.setActionHandler('seekbackward', () => { a.currentTime = Math.max(0, a.currentTime - 15); });
+    navigator.mediaSession.setActionHandler('seekforward', () => { a.currentTime += 30; });
+  }
+  renderDetail();
+}
+
+$('audio').addEventListener('timeupdate', () => {
+  if (playing) localStorage['pos_' + playing.bookId] = JSON.stringify({ index: playing.index, at: $('audio').currentTime });
+});
+$('audio').addEventListener('ended', async () => {
+  if (!playing) return;
+  await refresh().catch(() => {});
+  const b = books.find(x => x.id === playing.bookId);
+  if (b && b.chapters[playing.index + 1]?.file) play(b.id, playing.index + 1, 0);
+});
+
+$('dPlay').onclick = () => {
+  const b = books.find(x => x.id === openId); if (!b) return;
+  const spot = savedSpot(b.id);
+  if (spot && b.chapters[spot.index]?.file) play(b.id, spot.index, spot.at);
+  else { const i = b.chapters.findIndex(c => c.file); if (i >= 0) play(b.id, i, 0); }
+};
+$('dZip').onclick = () => { location.href = `/api/books/${openId}/zip?code=${encodeURIComponent(localStorage.code || '')}`; };
+$('dRetry').onclick = async () => { await api(`/api/books/${openId}/retry`, { method: 'POST' }); refresh(); };
+$('dDel').onclick = async () => {
+  if (!confirm('Delete this audiobook from your PC?')) return;
+  await api(`/api/books/${openId}`, { method: 'DELETE' }); openId = null; show('home'); refresh();
+};
+$('back').onclick = () => { openId = null; show('home'); };
+$('retryConn').onclick = connect;
+$('codeBtn').onclick = () => { localStorage.code = $('code').value.trim().toUpperCase(); $('codeErr').textContent = ''; connect(); };
+$('voice').onchange = () => { localStorage.voice = $('voice').value; };
+$('speed').value = localStorage.speed || 1;
+$('speedVal').textContent = Number($('speed').value).toFixed(2).replace(/0$/, '') + '×';
+$('speed').oninput = () => { localStorage.speed = $('speed').value; $('speedVal').textContent = Number($('speed').value).toFixed(2).replace(/0$/, '') + '×'; };
+
+$('drop').onclick = (e) => { if (e.target.id !== 'file') $('file').click(); };
+$('file').onchange = () => { const f = $('file').files[0]; if (f) upload(f); $('file').value = ''; };
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) upload(f); });
+
+function upload(file) {
+  const q = new URLSearchParams({ filename: file.name, voice: $('voice').value, speed: $('speed').value });
+  const xhr = new XMLHttpRequest();
+  xhr.open('PUT', '/api/books?' + q);
+  xhr.setRequestHeader('X-Access-Code', localStorage.code || '');
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) $('upload').textContent = `Sending ${file.name}… ${Math.round(e.loaded / e.total * 100)}%`; };
+  xhr.onload = () => {
+    let data = {}; try { data = JSON.parse(xhr.responseText); } catch {}
+    if (xhr.status === 201) { $('upload').textContent = `✓ Sent "${data.title}". Your PC is on it.`; refresh(); }
+    else if (xhr.status === 401) show('login');
+    else $('upload').innerHTML = `<span class="err">${data.error || 'Upload failed'}</span>`;
+  };
+  xhr.onerror = () => { $('upload').innerHTML = '<span class="err">Lost the connection to your PC.</span>'; };
+  xhr.send(file);
+}
+
+setInterval(() => {
+  const busy = books.some(b => b.status === 'working' || b.status === 'queued');
+  if (!document.hidden && (busy || !$('home').classList.contains('hidden'))) refresh().then(() => { $('dot').className = 'dot on'; }).catch((e) => { if (e.message !== 'code') $('dot').className = 'dot off'; });
+}, 4000);
+if (!localStorage.code) {
+  fetch('/api/health').then(r => r.json()).then(h => { if (h.needsCode) show('login'); else connect(); }).catch(() => show('offline'));
+} else connect();
+</script>
+</body>
+</html>
