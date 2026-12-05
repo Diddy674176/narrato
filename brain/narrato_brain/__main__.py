@@ -118,6 +118,9 @@ def main() -> None:
     ap.add_argument("--engine", choices=["kokoro", "piper", "windows"])
     ap.add_argument("--no-code", action="store_true", help="Don't ask phones for an access code")
     ap.add_argument("--convert", type=Path, metavar="BOOK", help="Just convert one book file and exit")
+    ap.add_argument("--cast", type=Path, help="With --convert: a cast.json choosing each character's voice")
+    ap.add_argument("--voice", help="With --convert: narrator voice id, e.g. af_heart")
+    ap.add_argument("--one-voice", action="store_true", help="With --convert: no character voices")
     args = ap.parse_args()
 
     root = args.home or default_root()
@@ -147,7 +150,8 @@ def main() -> None:
 
         tmp = Path(tempfile.mkdtemp()) / args.convert.name
         shutil.copy(args.convert, tmp)
-        book = lib.add(args.convert.name, tmp)
+        book = lib.add(args.convert.name, tmp, voice=args.voice, character_voices=not args.one_voice,
+                       cast_file=args.cast)
         folder = lib.folder_for(book["id"])
         lib._process(folder)  # noqa: SLF001 - run in the foreground
         print(f"\nDone. Your audiobook is in:\n  {folder}\n")

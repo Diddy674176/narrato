@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .audio import Mp3Writer, id3_tag
 from .extract import load_book
+from .characters import Attributor, detect_cast, load_cast
 from .expression import Line, plan
 from .tts import Engine
 
@@ -74,7 +75,8 @@ class Library:
         return out
 
     # ---------------------------------------------------------- add
-    def add(self, filename: str, data_path: Path, voice: str | None = None, speed: float | None = None) -> dict:
+    def add(self, filename: str, data_path: Path, voice: str | None = None, speed: float | None = None,
+            character_voices: bool = True, cast_file: Path | None = None) -> dict:
         book_id = uuid.uuid4().hex[:10]
         title = safe_name(Path(filename).stem.replace("_", " "))
         with self._lock:
@@ -92,12 +94,15 @@ class Library:
                 "error": None,
                 "voice": voice or self.default_voice,
                 "speed": speed or self.default_speed,
+                "character_voices": character_voices,
                 "engine": self.engine.name,
                 "added": time.time(),
                 "chapters": [],
                 "progress": 0.0,
                 "seconds": 0.0,
             }
+            if cast_file is not None:
+                shutil.copy(cast_file, folder / "cast.json")
             self._write(folder, meta)
         self.log(f"Queued: {filename}")
         self._wake.set()
@@ -180,6 +185,13 @@ class Library:
             self._update(folder, book_id, title=book.title, author=book.author, chapters=chapters)
             m = self._read(folder)
 
+        cast = None
+        if m.get("character_voices") and self.engine.name == "kokoro":
+            cast = load_cast(folder / "cast.json")
+            if cast is None:
+                cast = detect_cast("\n\n".join(c["_text"] for c in m["chapters"]), m["voice"])
+                (folder / "cast.json").write_text(json.dumps(cast.to_json(), indent=2), encoding="utf-8")
+            self.log(f"Character voices: {', '.join(f'{k}={v}' for k, v in cast.voices.items())}")
         total_words = sum(c["words"] for c in m["chapters"]) or 1
         n = len(m["chapters"])
         digits = max(2, len(str(n)))
@@ -193,7 +205,11 @@ class Library:
             done_words = sum(c["words"] for c in m["chapters"][:i])
             fname = f"{str(i + 1).zfill(digits)} - {safe_name(ch['title'], 50)}.mp3"
             part = folder / (fname + ".part")
-            lines = plan(ch["_text"], m.get("expressive", True)) or [Line(ch["title"], 1.0, 0.7)]
+            attributor = None
+            if cast is not None:
+                pov = ch["title"].split(": ", 1)[1] if ": " in ch["title"] else None
+                attributor = Attributor(cast, pov)
+            lines = plan(ch["_text"], m.get("expressive", True), attributor) or [Line(ch["title"], 1.0, 0.7)]
             # Speak the chapter title first, then the text.
             first_line = ch["_text"].lstrip().split("\n", 1)[0]
             if not (len(first_line) < 80 and first_line[:12].lower() == ch["title"][:12].lower()):
@@ -205,7 +221,8 @@ class Library:
                 if book_id in self._cancel:
                     raise _Cancelled()
                 text = line.text
-                audio = self.engine.speak(text, m["voice"], float(m["speed"]) * line.speed)
+                spoken = cast.say(text) if cast is not None else text
+                audio = self.engine.speak(spoken, line.voice or m["voice"], float(m["speed"]) * line.speed)
                 if writer is None:
                     tag = id3_tag(ch["title"], m["title"], m.get("author"), i + 1, n)
                     writer = Mp3Writer(part, self.engine.sample_rate, tag)

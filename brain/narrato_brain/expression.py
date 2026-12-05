@@ -19,6 +19,7 @@ class Line:
     text: str
     speed: float  # multiplier on the book's speed
     pause: float  # seconds of silence after
+    voice: str | None = None  # a character's voice; None = the book's narrator
 
 
 _SCENE_BREAK = re.compile(r"^\s*([*#~•·=_-]\s*){1,7}$|^\s*(◇|◆|❖|§)+\s*$")
@@ -64,8 +65,12 @@ def _pause_for(text: str, para_end: bool) -> float:
     return 0.3
 
 
-def plan(text: str, expressive: bool = True) -> list[Line]:
-    """Split a chapter into spoken lines with delivery hints."""
+def plan(text: str, expressive: bool = True, attributor=None) -> list[Line]:
+    """Split a chapter into spoken lines with delivery hints.
+
+    With an attributor (see characters.py), speech inside quotes gets the
+    speaking character's voice.
+    """
     lines: list[Line] = []
     for para in re.split(r"\n\s*\n", text):
         if not para.strip():
@@ -74,9 +79,25 @@ def plan(text: str, expressive: bool = True) -> list[Line]:
             if lines:
                 lines[-1].pause = max(lines[-1].pause, 1.6)
             continue
-        for piece, para_end in sentence_pieces(para):
-            if expressive:
-                lines.append(Line(piece, _speed_for(piece), _pause_for(piece, para_end)))
-            else:
-                lines.append(Line(piece, 1.0, 0.7 if para_end else 0.25))
+        if attributor is not None:
+            segments = attributor.paragraph(" ".join(para.split()))
+        else:
+            segments = None
+        if not segments or all(sg.speaker is None for sg in segments):
+            segments_iter = [(para, None)]
+        else:
+            segments_iter = [(sg.text, attributor.cast.voices.get(sg.speaker) if sg.speaker else None)
+                             for sg in segments]
+        for si, (seg_text, voice) in enumerate(segments_iter):
+            last_seg = si == len(segments_iter) - 1
+            pieces = sentence_pieces(seg_text)
+            for pi, (piece, para_end) in enumerate(pieces):
+                end_here = last_seg and pi == len(pieces) - 1
+                if expressive:
+                    pause = _pause_for(piece, end_here)
+                else:
+                    pause = 0.7 if end_here else 0.25
+                if not end_here and pi == len(pieces) - 1:
+                    pause = min(pause, 0.18)  # hand-over between narrator and character mid-paragraph
+                lines.append(Line(piece, _speed_for(piece) if expressive else 1.0, pause, voice))
     return lines
