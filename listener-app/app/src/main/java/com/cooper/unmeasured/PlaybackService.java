@@ -98,7 +98,7 @@ public class PlaybackService extends Service {
         nc.setShowBadge(false);
         nm.createNotificationChannel(nc);
 
-        session = new MediaSession(this, "UNMEASURED");
+        session = new MediaSession(this, "Narrato");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { play(); }
             @Override public void onPause() { pause(); }
