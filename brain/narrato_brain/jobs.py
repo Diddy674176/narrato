@@ -215,6 +215,7 @@ class Library:
             if not (len(first_line) < 80 and first_line[:12].lower() == ch["title"][:12].lower()):
                 lines = [Line(ch["title"], 0.95, 1.0)] + lines
             writer = None
+            timings = []  # when each line starts and ends, for read-along highlighting
             words_here = 0
             last_save = 0.0
             for line in lines:
@@ -227,7 +228,9 @@ class Library:
                     tag = id3_tag(ch["title"], m["title"], m.get("author"), i + 1, n)
                     writer = Mp3Writer(part, self.engine.sample_rate, tag)
                     writer.silence(0.4)
+                start = writer.seconds
                 writer.write(audio)
+                timings.append({"t": text, "a": round(start, 2), "b": round(writer.seconds, 2), "p": line.pause})
                 writer.silence(line.pause)
                 words_here += len(text.split())
                 now = time.time()
@@ -239,6 +242,9 @@ class Library:
             writer.silence(1.0)
             writer.close()
             part.replace(folder / fname)
+            (folder / (fname + ".lines.json")).write_text(
+                json.dumps({"name": ch["title"], "file": fname, "duration": round(writer.seconds, 2), "lines": timings},
+                           ensure_ascii=False), encoding="utf-8")
             m = self._read(folder)
             m["chapters"][i].update(file=fname, seconds=round(writer.seconds, 1))
             self._update(folder, book_id, chapters=m["chapters"],
@@ -258,6 +264,16 @@ class Library:
                 lines.append(f"#EXTINF:{int(c['seconds'])},{c['title']}")
                 lines.append(c["file"])
         (folder / "playlist.m3u").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # readalong.json: every chapter's sentences with start/end seconds. Copy it to the phone
+        # with the MP3s and the listener app highlights the text as it is read.
+        chapters = []
+        for c in m["chapters"]:
+            f = folder / f"{c['file']}.lines.json" if c["file"] else None
+            if not f or not f.exists():
+                return
+            chapters.append(json.loads(f.read_text(encoding="utf-8")))
+        (folder / "readalong.json").write_text(
+            json.dumps({"title": m["title"], "chapters": chapters}, ensure_ascii=False), encoding="utf-8")
 
     # ---------------------------------------------------------- inbox
     def _watch_inbox(self) -> None:
