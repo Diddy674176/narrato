@@ -118,9 +118,14 @@ body{padding-bottom:64px}
   <h1>My PC</h1>
   <p class="lead">Your PC turns books into audiobooks with Narrato Brain. Send it a book here, then download the finished audiobook to listen.</p>
   <div class="card" id="conn">
-    <label for="addr">PC address</label><input id="addr" inputmode="url" autocomplete="off" placeholder="100.121.123.97:8765">
-    <label for="code">Access code</label><input id="code" autocomplete="off" autocapitalize="characters" placeholder="Shown in the Narrato Brain window">
-    <button class="btn ghost" id="connect">Connect</button>
+    <div id="pickrow"><label for="pcsel">Which PC</label><select id="pcsel"></select></div>
+    <div id="pcform">
+      <label for="pcname">Name</label><input id="pcname" autocomplete="off" placeholder="Home PC">
+      <label for="addr">Address</label><input id="addr" inputmode="url" autocomplete="off" placeholder="100.101.102.103:8765">
+      <label for="code">Access code</label><input id="code" autocomplete="off" autocapitalize="characters" placeholder="Shown in the Narrato Brain window">
+      <button class="btn ghost" id="connect">Save and connect</button>
+    </div>
+    <div id="pcedit" class="hide" style="display:flex;gap:8px"><button class="btn ghost" id="pcEditBtn" style="flex:1">Edit</button><button class="btn ghost" id="pcDelBtn" style="flex:1">Remove</button></div>
   </div>
   <div id="pcmsg"></div>
   <div class="card hide" id="sendcard">
@@ -193,11 +198,31 @@ const pcCall=(method,path)=>new Promise(r=>{const id=++pcSeq;pcWait[id]=(st,body
 const pcSay=t=>{$('pcmsg').textContent=t};
 window.onPcMsg=t=>pcSay(t);
 window.onPcChanged=id=>{pcRefresh(false);if(id)loadLibrary()};
-$('addr').value=pref('pc-addr')||'';$('code').value=pref('pc-code')||'';
-$('connect').onclick=async()=>{pref('pc-addr',$('addr').value.trim());pref('pc-code',$('code').value.trim().toUpperCase());$('code').value=pref('pc-code');await pcRefresh(true)};
+let pcs=[];try{pcs=JSON.parse(pref('pcs')||'[]')}catch(e){}
+if(!pcs.length&&pref('pc-addr'))pcs=[{name:'My PC',addr:pref('pc-addr'),code:pref('pc-code')||''}];
+let pcCur=Math.min(+pref('pc-cur')||0,Math.max(0,pcs.length-1)),pcEditing=false;
+const savePcs=()=>{pref('pcs',JSON.stringify(pcs));pref('pc-cur',pcCur)};
+function paintPcs(){
+  const adding=!pcs.length||pcCur>=pcs.length;
+  $('pcsel').innerHTML=pcs.map((p,i)=>`<option value="${i}"${i===pcCur?' selected':''}>${esc(p.name)}</option>`).join('')+`<option value="new"${adding?' selected':''}>+ Add a PC</option>`;
+  $('pickrow').classList.toggle('hide',!pcs.length);
+  const form=adding||pcEditing;$('pcform').classList.toggle('hide',!form);$('pcedit').classList.toggle('hide',form);
+  const p=pcs[pcCur];
+  if(p&&!adding){$('addr').value=p.addr;$('code').value=p.code;$('pcname').value=p.name}
+  else if(adding){$('addr').value='';$('code').value='';$('pcname').value=pcs.length?'':'Home PC'}
+}
+$('pcsel').onchange=()=>{const v=$('pcsel').value;pcEditing=false;if(v==='new'){pcCur=pcs.length;paintPcs();$('sendcard').classList.add('hide');$('pcbookscard').classList.add('hide');pcSay('');return}pcCur=+v;savePcs();paintPcs();pcRefresh(true)};
+$('pcEditBtn').onclick=()=>{pcEditing=true;paintPcs()};
+$('pcDelBtn').onclick=()=>{pcs.splice(pcCur,1);pcCur=0;savePcs();pcEditing=false;paintPcs();if(pcs.length)pcRefresh(true);else{$('sendcard').classList.add('hide');$('pcbookscard').classList.add('hide');pcSay('')}};
+$('connect').onclick=async()=>{
+  const p={name:$('pcname').value.trim()||`PC ${pcs.length+1}`,addr:$('addr').value.trim(),code:$('code').value.trim().toUpperCase()};
+  if(!p.addr){pcSay('Type the address shown in the Narrato Brain window.');return}
+  if(pcCur<pcs.length)pcs[pcCur]=p;else{pcs.push(p);pcCur=pcs.length-1}
+  pcEditing=false;savePcs();paintPcs();await pcRefresh(true)};
+paintPcs();
 async function pcRefresh(withVoices){
   clearTimeout(pcTimer);
-  if(!$('addr').value.trim()){pcSay('Type the address shown in the Narrato Brain window on your PC.');return}
+  if(!pcs[pcCur]){pcSay(pcs.length?'':'Add your PC: type the address and access code shown in the Narrato Brain window.');return}
   if(withVoices)pcSay('Connecting…');
   const r=await pcCall('GET','/api/books');
   if(r.st!==200){pcSay(r.st===0?r.body:(r.j&&r.j.error)||'Your PC answered with an error.');$('sendcard').classList.add('hide');$('pcbookscard').classList.add('hide');return}
