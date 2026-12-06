@@ -79,7 +79,7 @@ def _looks_like_heading(line: str) -> bool:
     words = len(t.split())
     if words > 10:
         return False
-    if _HEADING_KW.match(t):
+    if _HEADING_KW.match(t) and t[0].isupper() and not re.search(r"[.,;!?\"”’]$", t):
         return bool(re.search(r"\d", t) or _NUM_WORD.search(t) or words <= 3)
     return False
 
@@ -185,9 +185,13 @@ def _strip_page_furniture(page: str) -> str:
     # page number first: "7\nPROLOGUE ..."
     elif lines and _PAGE_NUM.fullmatch(lines[0]):
         lines = lines[1:]
-    # page number at the bottom
-    while lines and (not lines[-1].strip() or _PAGE_NUM.fullmatch(lines[-1])):
+    # page number at the bottom, possibly under a running footer: "...\nCHAPTER ONE\n9"
+    while lines and not lines[-1].strip():
         lines.pop()
+    if lines and _PAGE_NUM.fullmatch(lines[-1]):
+        lines.pop()
+        if lines and len(lines[-1].strip()) <= 60 and (lines[-1].strip().isupper() or _looks_like_heading(lines[-1])):
+            lines.pop()
     return "\n".join(lines)
 
 
