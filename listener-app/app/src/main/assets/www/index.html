@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UNMEASURED</title>
+<link rel="stylesheet" href="fonts.css">
+<style>
+/* VOICE: quiet, bedside, a book you fall asleep to.
+   IDEA: the meridian glass, a measuring ring that fills as the chapter plays.
+   PICTURE: the big chapter ring with play inside it; the open page in read-along.
+   COLOUR and TYPE: night violet ground, pale parchment ink, sea-glass accent; Cinzel titles, Literata text.
+   LAYOUT: one phone column: ring, controls, chapters; read-along is a full page with a slim bar. */
+:root{color-scheme:dark;--bg:#16131d;--card:#211c2b;--ink:#ece6f5;--dim:#a59cb6;--line:#352e42;--acc:#7fd8c6;--hl:#24453f;--hlink:#f2fffb}
+@media (prefers-color-scheme:light){:root[data-paper]{color-scheme:light;--bg:#f4f1f8;--card:#fff;--ink:#1d1828;--dim:#5f5870;--line:#ddd6e8;--acc:#0d7466;--hl:#d4f1ea;--hlink:#082f29}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Literata,Georgia,serif;overflow-x:clip;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;min-height:48px;min-width:48px;border-radius:12px}
+button:active{opacity:.7}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+h1,h2,.cinzel{font-family:Cinzel,Georgia,serif;font-weight:700;letter-spacing:.02em;line-height:1.1;margin:0}
+.wrap{max-width:640px;margin:0 auto;padding:16px 18px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header h1{font-size:22px}
+.pill{border:1px solid var(--acc);padding:0 18px;border-radius:999px;font-size:16px;color:var(--acc);font-weight:600}
+#ringbox{position:relative;width:min(74vw,330px);aspect-ratio:1;margin:20px auto 4px}
+#ringbox>svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+#play{position:absolute;inset:21%;border-radius:50%;background:var(--acc);color:var(--bg);display:grid;place-items:center;box-shadow:0 12px 34px #0006}
+#play svg{width:38%;height:38%}
+.chap{text-align:center;margin-top:8px}
+.chap h2{font-size:clamp(22px,6.4vw,30px);text-wrap:balance}
+.chap p{margin:4px 0 0;color:var(--dim);font-size:15px}
+input[type=range]{width:100%;accent-color:var(--acc);height:36px}
+#seek{margin-top:12px}
+.times{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
+.row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.row.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.row button,.row select{font-size:16px;border:1px solid var(--line);background:var(--card);border-radius:12px;min-height:50px;color:var(--ink);font-family:inherit;padding:0 8px;width:100%}
+#status{text-align:center;color:var(--dim);font-size:14px;min-height:22px;margin-top:10px}
+#list{margin-top:22px;border-top:1px solid var(--line)}
+#list h3{font:600 15px/1 Literata,serif;color:var(--dim);margin:18px 0 8px}
+.ch{display:flex;width:100%;text-align:left;align-items:center;gap:12px;padding:6px 8px;border-radius:10px}
+.ch .n{width:2em;color:var(--dim);font-variant-numeric:tabular-nums;font-size:14px}
+.ch .tt{flex:1}
+.ch .d{color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
+.ch.cur{background:var(--hl)}
+#reader{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:5}
+#reader.open{display:flex}
+#rtop{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--line)}
+#rtop .t{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#page{flex:1;overflow-y:auto;padding:22px max(5vw,20px) 45vh;-webkit-user-select:text;user-select:text}
+#page .in{max-width:620px;margin:0 auto}
+#page h2{font-size:1.5em;margin:10px 0 24px;text-align:center}
+#page p{margin:0 0 1em;text-indent:1.4em}
+#page p.first{text-indent:0}
+#page .brk{text-align:center;color:var(--dim);margin:1.2em 0;letter-spacing:.6em}
+.s{border-radius:4px;transition:background .25s,color .25s}
+.s.now{background:var(--hl);color:var(--hlink);box-shadow:0 0 0 3px var(--hl)}
+#rbar{display:flex;align-items:center;gap:4px;padding:6px 10px;border-top:1px solid var(--line);background:var(--card)}
+#rbar input{flex:1}
+#rplay{background:var(--acc);color:var(--bg);border-radius:50%}
+#follow{position:absolute;left:50%;transform:translateX(-50%);bottom:84px;background:var(--acc);color:var(--bg);padding:0 20px;border-radius:999px;display:none;box-shadow:0 6px 20px #0006;font-size:16px;font-weight:600}
+svg.i{width:26px;height:26px;fill:currentColor}
+@media (prefers-reduced-motion:reduce){.s{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap" id="home">
+  <header><h1>UNMEASURED</h1><button class="pill" id="openRead">Read along</button></header>
+  <div id="ringbox">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45" fill="none" stroke="var(--line)" stroke-width="2.5"/>
+      <circle id="arc" cx="50" cy="50" r="45" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="282.7" stroke-dashoffset="282.7"/></svg>
+    <button id="play" aria-label="Play"><svg class="i" viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg></button>
+  </div>
+  <div class="chap"><h2 id="ctitle">Opening the book…</h2><p id="csub">Book One: The Stranger of Eldrath</p></div>
+  <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in chapter">
+  <div class="times"><span id="tcur">0:00</span><span id="tleft">0:00</span></div>
+  <div class="row">
+    <button id="prev" aria-label="Previous chapter"><svg class="i" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+    <button id="back">−15s</button>
+    <button id="fwd">+30s</button>
+    <button id="next" aria-label="Next chapter"><svg class="i" viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+  </div>
+  <div class="row two">
+    <select id="rate" aria-label="Speed"><option value="0.8">Speed 0.8×</option><option value="0.9">Speed 0.9×</option><option value="1">Speed 1×</option><option value="1.1">Speed 1.1×</option><option value="1.25">Speed 1.25×</option><option value="1.5">Speed 1.5×</option><option value="1.75">Speed 1.75×</option><option value="2">Speed 2×</option></select>
+    <select id="sleep" aria-label="Sleep timer"><option value="0">Sleep timer off</option><option value="15">Sleep in 15 min</option><option value="30">Sleep in 30 min</option><option value="45">Sleep in 45 min</option><option value="60">Sleep in 1 hour</option><option value="-1">End of chapter</option></select>
+  </div>
+  <div id="status"></div>
+  <div id="list"><h3>Chapters</h3><div id="chs"></div></div>
+</div>
+
+<div id="reader" aria-label="Read along">
+  <div id="rtop"><button id="closeRead" aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg></button><span class="t cinzel" id="rtitle"></span><button id="tsize" aria-label="Text size">Aa</button></div>
+  <div id="page"><div class="in" id="text"></div></div>
+  <button id="follow">Follow the voice</button>
+  <div id="rbar"><button id="rback">−15</button><button id="rplay" aria-label="Play"><svg class="i" viewBox="0 0 24 24" id="rplayIcon"><path d="M8 5v14l11-7z"/></svg></button><button id="rfwd">+30</button><input type="range" id="rseek" min="0" max="1000" value="0" aria-label="Position"><span id="rtime" style="font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;min-width:3.2em;text-align:right">0:00</span></div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const N=window.Native;
+const PLAY='<path d="M8 5v14l11-7z"/>',PAUSE='<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
+let sleepSet=0,book=null,cur=-1,sents=[],sentIdx=-1,lastUserScroll=0,autoScrolling=0,seeking=false,S={ready:false},lastPlaying=null,listCh=-2;
+const fmt=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const say=t=>{$('status').textContent=t};
+const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
+
+function showChapter(i){
+  cur=i;const c=book.chapters[i];
+  $('ctitle').textContent=c.name;$('rtitle').textContent=c.name;
+  $('csub').textContent=`Chapter ${i+1} of ${book.chapters.length}`;
+  buildText(c);paintList();
+  if($('reader').classList.contains('open')){lastUserScroll=0;updateHighlight(true)}
+}
+function buildText(c){
+  sents=[];sentIdx=-1;
+  const out=[];let para=[],first=true;
+  const flush=()=>{if(para.length){out.push(`<p${first?' class="first"':''}>${para.join(' ')}</p>`);first=false;para=[]}};
+  c.lines.forEach((l,li)=>{
+    if(li===0&&/^(CHAPTER|PROLOGUE|EPILOGUE)/.test(l.t)){sents.push({a:l.a,b:l.b,h:1});out.push(`<h2 class="s" data-i="0">${esc(c.name)}</h2>`);return}
+    const parts=l.t.match(/[^.!?…]+(?:[.!?…]+["”’)]*\s*|$)/g)||[l.t];
+    const total=l.t.length||1,dur=l.b-l.a;let pos=0;
+    for(const p of parts){if(!p.trim()){pos+=p.length;continue}const a=l.a+dur*pos/total;pos+=p.length;
+      sents.push({a,b:l.a+dur*pos/total});para.push(`<span class="s" data-i="${sents.length-1}">${esc(p.trim())}</span>`)}
+    if(l.p>=1.5){flush();out.push('<div class="brk">* * *</div>');first=true}else if(l.p>=0.7)flush();
+  });
+  flush();
+  $('text').innerHTML=out.join('');
+  $('text').querySelectorAll('.s').forEach(el=>{sents[+el.dataset.i].el=el});
+  $('page').scrollTop=0;
+}
+function findSent(t){let lo=0,hi=sents.length-1,r=0;while(lo<=hi){const m=(lo+hi)>>1;if(sents[m].a<=t+0.08){r=m;lo=m+1}else hi=m-1}return r}
+function follow(smooth){
+  const s=sents[sentIdx];if(!s||!s.el)return;
+  const pg=$('page'),r=s.el.getBoundingClientRect(),pr=pg.getBoundingClientRect();
+  autoScrolling=Date.now();pg.scrollTo({top:pg.scrollTop+r.top-pr.top-pr.height*0.3,behavior:smooth?'smooth':'auto'});
+}
+function updateHighlight(force){
+  if(!sents.length)return;
+  const i=findSent(S.t||0);
+  if(i===sentIdx&&!force)return;
+  if(sents[sentIdx]&&sents[sentIdx].el)sents[sentIdx].el.classList.remove('now');
+  sentIdx=i;const s=sents[i];if(s.el&&!s.h)s.el.classList.add('now');
+  if($('reader').classList.contains('open')&&Date.now()-lastUserScroll>6000)follow(!force);
+}
+$('text').addEventListener('click',e=>{
+  const sel=window.getSelection&&String(window.getSelection());if(sel)return;
+  const el=e.target.closest('.s');if(!el)return;const s=sents[+el.dataset.i];
+  N.seek(cur,s.a);S.t=s.a;lastUserScroll=0;$('follow').style.display='none';updateHighlight(true);if(!S.playing)N.play()});
+const userScroll=()=>{if(Date.now()-autoScrolling>900){lastUserScroll=Date.now();if(S.playing)$('follow').style.display='block'}};
+$('page').addEventListener('touchmove',userScroll,{passive:true});$('page').addEventListener('wheel',userScroll,{passive:true});
+$('follow').onclick=()=>{lastUserScroll=0;$('follow').style.display='none';follow(true)};
+
+const ARC=282.7;
+function render(){
+  const d=S.d||(cur>=0?book.chapters[cur].duration:0),t=S.t||0;
+  $('arc').style.strokeDashoffset=d?ARC*(1-Math.min(1,t/d)):ARC;
+  if(!seeking){const v=d?Math.round(t/d*1000):0;$('seek').value=v;$('rseek').value=v;$('tcur').textContent=fmt(t)}
+  $('tleft').textContent='−'+fmt(d-t);$('rtime').textContent=fmt(t);
+  const p=!!S.wants;
+  if(p!==lastPlaying){lastPlaying=p;$('playIcon').innerHTML=p?PAUSE:PLAY;$('rplayIcon').innerHTML=p?PAUSE:PLAY;$('play').setAttribute('aria-label',p?'Pause':'Play');if(!p)$('follow').style.display='none'}
+  if(S.sleep>0)say(`Sleep timer: stops in ${fmt(S.sleep)}`);else if(S.sleep===-1)say('Sleep timer: stops at the end of this chapter');
+  else if($('sleep').value!=='0'&&Date.now()-sleepSet>3000){$('sleep').value='0';say('Sleep timer finished.')}
+  updateHighlight(false);
+}
+function loop(){
+  try{const s=JSON.parse(N.state());if(s.ready){
+    if(!S.ready&&s.rate)$('rate').value=String(s.rate);
+    S=s;if(s.ch!==cur)showChapter(s.ch);render()}}catch(e){}
+  setTimeout(loop,document.hidden?1000:100);
+}
+const toggle=()=>S.wants?N.pause():N.play();
+$('play').onclick=$('rplay').onclick=toggle;
+$('back').onclick=$('rback').onclick=()=>N.skip(-15);
+$('fwd').onclick=$('rfwd').onclick=()=>N.skip(30);
+$('prev').onclick=()=>{if((S.t||0)>5)N.seek(cur,0);else if(cur>0)N.seek(cur-1,0)};
+$('next').onclick=()=>{if(cur+1<book.chapters.length)N.seek(cur+1,0)};
+$('rate').onchange=()=>N.rate(+$('rate').value);
+$('sleep').onchange=()=>{const v=+$('sleep').value;sleepSet=Date.now();N.sleep(v);if(!v)say('')};
+for(const id of ['seek','rseek']){const el=$(id);
+  el.addEventListener('input',()=>{seeking=true;$('tcur').textContent=fmt(el.value/1000*(S.d||0))});
+  el.addEventListener('change',()=>{seeking=false;const t=el.value/1000*(S.d||0);N.seek(cur,t);S.t=t;render()})}
+function openReader(){$('reader').classList.add('open');lastUserScroll=0;updateHighlight(true);follow(false)}
+function closeReader(){$('reader').classList.remove('open');$('follow').style.display='none'}
+$('openRead').onclick=()=>{openReader();pref('unm-reader','1')};
+$('closeRead').onclick=()=>{closeReader();pref('unm-reader','0')};
+window.onBack=()=>{if($('reader').classList.contains('open')){closeReader();pref('unm-reader','0');return true}return false};
+let size=+pref('unm-size')||18;
+const applySize=()=>{$('page').style.fontSize=size+'px'};applySize();
+$('tsize').onclick=()=>{size=size>=26?16:size+2;applySize();pref('unm-size',size);follow(false)};
+
+function paintList(){
+  if(listCh===cur)return;listCh=cur;
+  $('chs').innerHTML=book.chapters.map((c,i)=>`<button class="ch${i===cur?' cur':''}" data-i="${i}"><span class="n">${i+1}</span><span class="tt">${esc(c.name)}</span><span class="d">${fmt(c.duration)}</span></button>`).join('');
+}
+$('chs').addEventListener('click',e=>{const b=e.target.closest('.ch');if(!b)return;const i=+b.dataset.i;if(i!==cur)N.seek(i,0);N.play();window.scrollTo({top:0,behavior:'smooth'})});
+
+try{book=JSON.parse(N.book())}catch(e){$('ctitle').textContent='Could not open the book'}
+if(book){loop();if(pref('unm-reader')==='1')setTimeout(openReader,400)}
+}
+</script>
+</body>
+</html>
