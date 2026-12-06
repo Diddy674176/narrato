@@ -7,3 +7,4 @@ dist-ssr
 .screenshots
 .model-cache
 narrato-voice-sample.wav
+android/build

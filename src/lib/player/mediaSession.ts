@@ -60,11 +60,41 @@ function makeArtwork(title: string): string | null {
 
 const artworkCache = new Map<string, string>();
 
+/**
+ * Inside the Narrato Android app, window.Native is the app's bridge. The app owns the lock
+ * screen and keeps reading with the screen off, so it is told what is playing, and it calls
+ * window.narratoMedia(action) when a lock-screen or notification button is pressed.
+ */
+interface NativeBridge {
+  webMeta?: (title: string, chapter: string) => void;
+  webState?: (state: string) => void;
+}
+function nativeBridge(): NativeBridge | null {
+  return typeof window !== 'undefined' ? ((window as unknown as { Native?: NativeBridge }).Native ?? null) : null;
+}
+let currentHandlers: MediaHandlers | null = null;
+if (typeof window !== 'undefined') {
+  (window as unknown as { narratoMedia?: (a: string) => void }).narratoMedia = (a: string) => {
+    const h = currentHandlers;
+    if (!h) return;
+    if (a === 'play') h.play();
+    else if (a === 'pause') h.pause();
+    else if (a === 'toggle') { if (lastState === 'playing') h.pause(); else h.play(); }
+    else if (a === 'seekbackward') h.seekBackward();
+    else if (a === 'seekforward') h.seekForward();
+    else if (a === 'previoustrack') h.previousTrack();
+    else if (a === 'nexttrack') h.nextTrack();
+    else if (a === 'stop') h.stop();
+  };
+}
+let lastState = 'none';
+
 export function setMediaMetadata(opts: {
   title: string;
   chapter: string;
   author: string | null;
 }): void {
+  try { nativeBridge()?.webMeta?.(opts.title, opts.chapter || ''); } catch { /* bridge is optional */ }
   if (!supported()) return;
 
   let art = artworkCache.get(opts.title);
@@ -86,6 +116,7 @@ export function setMediaMetadata(opts: {
 }
 
 export function setMediaHandlers(handlers: MediaHandlers): void {
+  currentHandlers = handlers;
   if (!supported()) return;
 
   const set = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
@@ -124,6 +155,8 @@ export function clearMediaHandlers(): void {
 }
 
 export function setPlaybackState(state: 'playing' | 'paused' | 'none'): void {
+  lastState = state;
+  try { nativeBridge()?.webState?.(state); } catch { /* bridge is optional */ }
   if (!supported()) return;
   try {
     navigator.mediaSession.playbackState = state;

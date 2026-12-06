@@ -9,9 +9,10 @@ import { SettingsScreen } from './ui/screens/SettingsScreen';
 import { MiniPlayer } from './ui/components/MiniPlayer';
 import { PrepareBar } from './ui/components/PrepareBar';
 import { PlayerSheet } from './ui/components/PlayerSheet';
+import { AudiobooksScreen } from './ui/screens/AudiobooksScreen';
 import './styles.css';
 
-type Tab = 'library' | 'reader' | 'voices' | 'settings';
+type Tab = 'library' | 'audiobooks' | 'reader' | 'voices' | 'settings';
 
 /**
  * Hash routing.
@@ -23,7 +24,7 @@ type Tab = 'library' | 'reader' | 'voices' | 'settings';
 function useHashTab(): [Tab, (tab: Tab) => void] {
   const read = (): Tab => {
     const raw = window.location.hash.replace(/^#\/?/, '');
-    if (raw === 'reader' || raw === 'voices' || raw === 'settings') return raw;
+    if (raw === 'reader' || raw === 'voices' || raw === 'settings' || raw === 'audiobooks') return raw;
     return 'library';
   };
 
@@ -45,6 +46,7 @@ function useHashTab(): [Tab, (tab: Tab) => void] {
 
 const TABS: Array<{ id: Tab; icon: string; label: string }> = [
   { id: 'library', icon: '\u{1F4DA}', label: 'Library' },
+  { id: 'audiobooks', icon: '\u{1F3A7}', label: 'Audiobooks' },
   { id: 'reader', icon: '\u{1F4D6}', label: 'Reader' },
   { id: 'voices', icon: '\u{1F399}️', label: 'Voices' },
   { id: 'settings', icon: '⚙️', label: 'Settings' },
@@ -55,6 +57,26 @@ function Shell(): React.JSX.Element {
   const [tab, setTab] = useHashTab();
   const [adding, setAdding] = useState(false);
   const [playerOpen, setPlayerOpen] = useState(false);
+  const [audiobooksSeen, setAudiobooksSeen] = useState(tab === 'audiobooks');
+  useEffect(() => {
+    if (tab === 'audiobooks') setAudiobooksSeen(true);
+  }, [tab]);
+
+  // The Android app's back button asks the page first; true means the page handled it.
+  useEffect(() => {
+    const w = window as unknown as { narratoBack?: () => boolean };
+    w.narratoBack = () => {
+      if (playerOpen) { setPlayerOpen(false); return true; }
+      if (adding) { setAdding(false); return true; }
+      if (tab === 'audiobooks') {
+        const f = document.getElementById('audiobooks-frame') as HTMLIFrameElement | null;
+        const inner = f?.contentWindow as unknown as { onBack?: () => boolean } | null;
+        if (inner?.onBack?.()) return true;
+      }
+      if (tab !== 'library') { setTab('library'); return true; }
+      return false;
+    };
+  }, [tab, playerOpen, adding, setTab]);
 
   const handleOpen = useCallback(
     async (id: string) => {
@@ -127,6 +149,7 @@ function Shell(): React.JSX.Element {
       ) : null}
       {tab === 'voices' ? <VoicesScreen onBack={() => setTab('library')} /> : null}
       {tab === 'settings' ? <SettingsScreen /> : null}
+      {audiobooksSeen ? <AudiobooksScreen active={tab === 'audiobooks'} /> : null}
 
       <PrepareBar />
       <MiniPlayer onExpand={() => setPlayerOpen(true)} />

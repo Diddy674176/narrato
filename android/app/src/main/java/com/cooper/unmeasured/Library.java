@@ -86,7 +86,7 @@ public final class Library {
                 b.srcs.add("asset:audio/" + ch.getString("file"));
                 b.durs.add(ch.optDouble("duration", 0));
             }
-        } catch (Exception e) { throw new RuntimeException(e); }
+        } catch (Exception e) { return null; }  // this build has no built-in book
         return b;
     }
 
@@ -95,7 +95,7 @@ public final class Library {
     public static synchronized List<Book> all(Context c) {
         List<Book> out = new ArrayList<>();
         if (cachedBuiltin == null) cachedBuiltin = builtin(c);
-        out.add(cachedBuiltin);
+        if (cachedBuiltin != null) out.add(cachedBuiltin);
         try {
             JSONArray a = new JSONArray(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("books", "[]"));
             for (int i = 0; i < a.length(); i++) out.add(Book.fromJson(a.getJSONObject(i)));
@@ -106,6 +106,15 @@ public final class Library {
     public static Book get(Context c, String id) {
         for (Book b : all(c)) if (b.id.equals(id)) return b;
         return null;
+    }
+
+    /** The book to open when none is chosen: the built-in one, or the first added, or an empty one. */
+    public static Book fallback(Context c) {
+        List<Book> all = all(c);
+        if (!all.isEmpty()) return all.get(0);
+        Book b = new Book();
+        b.id = "none"; b.title = "Narrato";
+        return b;
     }
 
     public static synchronized void add(Context c, Book b) {

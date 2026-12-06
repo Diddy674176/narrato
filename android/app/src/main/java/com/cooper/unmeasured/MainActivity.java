@@ -16,12 +16,17 @@ import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -32,7 +37,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final int PICK_FILES = 11, PICK_FOLDER = 12;
+    private static final int PICK_FILES = 11, PICK_FOLDER = 12, WEB_FILE = 13;
+    /** The Narrato web app ships inside the APK and is served from this made-up https origin. */
+    static final String HOST = "appassets.androidplatform.net";
+    private ValueCallback<Uri[]> fileCallback;
     private static final String[] AUDIO = {"mp3", "m4b", "m4a", "aac", "ogg", "opus", "oga", "flac", "wav", "wma", "mp4"};
 
     private WebView web;
@@ -46,12 +54,42 @@ public class MainActivity extends Activity {
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(true);
+        web.getSettings().setDatabaseEnabled(true);
+        web.getSettings().setMediaPlaybackRequiresUserGesture(false);
         web.addJavascriptInterface(new Bridge(), "Native");
-        web.setWebViewClient(new WebViewClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return serve(r.getUrl());
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (HOST.equals(u.getHost())) return false;
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+                return true;  // other sites open in the browser
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = cb;
+                try {
+                    Intent i = params.createIntent();
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(i, WEB_FILE);
+                } catch (Exception e) { fileCallback = null; cb.onReceiveValue(null); return false; }
+                return true;
+            }
+        });
         setContentView(web);
-        web.loadUrl("file:///android_asset/www/index.html");
+        PlaybackService.webHook = action -> js("window.narratoMedia && window.narratoMedia(" + JSONObject.quote(action) + ")");
+        web.loadUrl("https://" + HOST + "/narrato/index.html");
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+    }
+
+    @Override protected void onDestroy() {
+        PlaybackService.webHook = null;
+        super.onDestroy();
     }
 
     @Override protected void onResume() {
@@ -59,8 +97,48 @@ public class MainActivity extends Activity {
         if (PlaybackService.instance == null) startService(new Intent(this, PlaybackService.class));
     }
 
+    /** Serves the bundled web app with the headers that let the AI voice use several CPU cores. */
+    private WebResourceResponse serve(Uri u) {
+        if (!HOST.equals(u.getHost())) return null;
+        String path = u.getPath() == null ? "" : u.getPath();
+        if (!path.startsWith("/narrato/")) return null;
+        path = path.substring("/narrato/".length());
+        if (path.isEmpty() || path.endsWith("/")) path += "index.html";
+        Map<String, String> h = new HashMap<>();
+        h.put("Cross-Origin-Opener-Policy", "same-origin");
+        h.put("Cross-Origin-Embedder-Policy", "credentialless");
+        h.put("Cross-Origin-Resource-Policy", "same-origin");
+        h.put("Cache-Control", "no-cache");
+        try {
+            InputStream in = getAssets().open("web/" + path);
+            return new WebResourceResponse(mime(path), null, 200, "OK", h, in);
+        } catch (Exception e) {
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new java.io.ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private static String mime(String p) {
+        String e = ext(p);
+        switch (e) {
+            case "html": return "text/html";
+            case "js": case "mjs": return "text/javascript";
+            case "css": return "text/css";
+            case "json": case "webmanifest": return "application/json";
+            case "svg": return "image/svg+xml";
+            case "png": return "image/png";
+            case "jpg": case "jpeg": return "image/jpeg";
+            case "webp": return "image/webp";
+            case "woff2": return "font/woff2";
+            case "woff": return "font/woff";
+            case "wasm": return "application/wasm";
+            case "mp3": return "audio/mpeg";
+            case "txt": return "text/plain";
+            default: return "application/octet-stream";
+        }
+    }
+
     @Override public void onBackPressed() {
-        web.evaluateJavascript("window.onBack ? window.onBack() : false", r -> {
+        web.evaluateJavascript("window.narratoBack ? window.narratoBack() : false", r -> {
             if (!"true".equals(r)) moveTaskToBack(true);
         });
     }
@@ -85,6 +163,12 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == WEB_FILE) {
+            ValueCallback<Uri[]> cb = fileCallback;
+            fileCallback = null;
+            if (cb != null) cb.onReceiveValue(multi(res, data));
+            return;
+        }
         if (res != RESULT_OK || data == null) { tell(""); return; }
         final int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
         if (req == PICK_FILES) {
@@ -115,6 +199,17 @@ public class MainActivity extends Activity {
                 importBook(items, folder.isEmpty() ? null : folder);
             }).start();
         }
+    }
+
+    private static Uri[] multi(int res, Intent data) {
+        if (res != RESULT_OK || data == null) return null;
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            Uri[] out = new Uri[clip.getItemCount()];
+            for (int i = 0; i < out.length; i++) out[i] = clip.getItemAt(i).getUri();
+            return out;
+        }
+        return data.getData() == null ? null : new Uri[]{data.getData()};
     }
 
     private String displayName(Uri u) {
@@ -277,6 +372,8 @@ public class MainActivity extends Activity {
             } catch (Exception e) { return "{\"ready\":false}"; }
         }
         @JavascriptInterface public void open(String id) { on(s -> s.openBook(id)); }
+        @JavascriptInterface public void webMeta(String title, String chapter) { on(s -> s.webMeta(title, chapter)); }
+        @JavascriptInterface public void webState(String state) { on(s -> s.webState(state)); }
         @JavascriptInterface public void play() { on(PlaybackService::play); }
         @JavascriptInterface public void pause() { on(PlaybackService::pause); }
         @JavascriptInterface public void seek(int ch, double sec) { on(s -> s.seek(ch, sec, s.wantPlay)); }

@@ -38,6 +38,10 @@ import java.util.List;
 /** Plays the book chapter by chapter, keeps going with the screen off, and remembers the spot. */
 public class PlaybackService extends Service {
     public static volatile PlaybackService instance;
+
+    /** The Narrato page (AI voice reading) gets lock-screen button presses through this. */
+    public interface WebHook { void send(String action); }
+    public static volatile WebHook webHook;
     static final String CH = "unmeasured_playback";
     static final String A_TOGGLE = "toggle", A_BACK = "back", A_FWD = "fwd", A_STOP = "stop";
     static final int NOTE_ID = 7;
@@ -61,6 +65,11 @@ public class PlaybackService extends Service {
     volatile long sleepAt = 0;
     private boolean pausedByFocus = false, noisyRegistered = false, inForeground = false;
     private long pausedSince = 0;
+    /** True when the last thing that played was the Narrato page, not an audiobook. */
+    volatile boolean webActive = false;
+    volatile boolean webPlaying = false;
+    private String webTitle = "Narrato", webChapter = "";
+    private PowerManager.WakeLock webLock;
 
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { pause(); }
@@ -70,7 +79,7 @@ public class PlaybackService extends Service {
         @Override public void run() {
             if (wantPlay) save();
             if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; pause(); }
-            if (!wantPlay && inForeground && pausedSince > 0 && SystemClock.elapsedRealtime() - pausedSince > 30 * 60_000L) {
+            if (!wantPlay && !webPlaying && inForeground && pausedSince > 0 && SystemClock.elapsedRealtime() - pausedSince > 30 * 60_000L) {
                 stopForeground(STOP_FOREGROUND_DETACH);
                 inForeground = false;
             }
@@ -84,7 +93,7 @@ public class PlaybackService extends Service {
         prefs = getSharedPreferences("progress", MODE_PRIVATE);
         bookId = prefs.getString("current", Library.BUILTIN);
         book = Library.get(this, bookId);
-        if (book == null) { bookId = Library.BUILTIN; book = Library.get(this, bookId); }
+        if (book == null) { book = Library.fallback(this); bookId = book.id; }
 
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -100,14 +109,14 @@ public class PlaybackService extends Service {
 
         session = new MediaSession(this, "Narrato");
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { play(); }
-            @Override public void onPause() { pause(); }
-            @Override public void onStop() { pause(); }
-            @Override public void onSkipToNext() { seek(ch + 1, 0, wantPlay); }
-            @Override public void onSkipToPrevious() { prev(); }
-            @Override public void onFastForward() { skip(30); }
-            @Override public void onRewind() { skip(-15); }
-            @Override public void onSeekTo(long pos) { seekMs(pos); }
+            @Override public void onPlay() { if (webActive) web("play"); else play(); }
+            @Override public void onPause() { if (webActive) web("pause"); else pause(); }
+            @Override public void onStop() { if (webActive) web("pause"); else pause(); }
+            @Override public void onSkipToNext() { if (webActive) web("nexttrack"); else seek(ch + 1, 0, wantPlay); }
+            @Override public void onSkipToPrevious() { if (webActive) web("previoustrack"); else prev(); }
+            @Override public void onFastForward() { if (webActive) web("seekforward"); else skip(30); }
+            @Override public void onRewind() { if (webActive) web("seekbackward"); else skip(-15); }
+            @Override public void onSeekTo(long pos) { if (!webActive) seekMs(pos); }
         }, h);
         session.setSessionActivity(PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE));
@@ -118,6 +127,7 @@ public class PlaybackService extends Service {
     }
 
     private void restore() {
+        if (book.srcs.isEmpty()) { ch = 0; publish(); return; }
         rate = prefs.getFloat(bookId + ".rate", prefs.getFloat("rate", 1f));
         int c = prefs.getInt(bookId + ".ch", Library.BUILTIN.equals(bookId) ? prefs.getInt("ch", 0) : 0);
         long p = prefs.getLong(bookId + ".pos", Library.BUILTIN.equals(bookId) ? prefs.getLong("pos", 0) : 0);
@@ -141,7 +151,14 @@ public class PlaybackService extends Service {
     /** Called when a book is removed from the library. */
     public void bookRemoved(String id) {
         prefs.edit().remove(id + ".ch").remove(id + ".pos").remove(id + ".rate").apply();
-        if (id.equals(bookId)) { pause(); bookId = ""; openBook(Library.BUILTIN); }
+        if (id.equals(bookId)) {
+            pause();
+            if (mp != null) { mp.release(); mp = null; }
+            Library.Book f = Library.fallback(this);
+            bookId = "";
+            if (f.srcs.isEmpty()) { book = f; bookId = f.id; ch = 0; durMs = 0; prepared = false; publish(); }
+            else openBook(f.id);
+        }
     }
 
     static byte[] readAll(InputStream in) throws java.io.IOException {
@@ -153,6 +170,13 @@ public class PlaybackService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String a = intent == null ? null : intent.getAction();
+        if (webActive && a != null) {
+            if (A_TOGGLE.equals(a)) web(webPlaying ? "pause" : "play");
+            else if (A_BACK.equals(a)) web("seekbackward");
+            else if (A_FWD.equals(a)) web("seekforward");
+            else if (A_STOP.equals(a)) { web("pause"); stopForeground(STOP_FOREGROUND_REMOVE); inForeground = false; }
+            return START_NOT_STICKY;
+        }
         if (A_TOGGLE.equals(a)) { if (wantPlay) pause(); else play(); }
         else if (A_BACK.equals(a)) skip(-15);
         else if (A_FWD.equals(a)) skip(30);
@@ -217,6 +241,9 @@ public class PlaybackService extends Service {
     }
 
     public void play() {
+        if (book == null || book.srcs.isEmpty()) return;
+        if (webPlaying) web("pause");
+        webActive = false;
         pausedByFocus = false;
         wantPlay = true;
         if (mp == null) load(ch, 0, true);
@@ -297,6 +324,45 @@ public class PlaybackService extends Service {
         h.post(sleepWatch);
     }
 
+    // ---------- the Narrato page reading aloud ----------
+    private void web(String action) {
+        WebHook hk = webHook;
+        if (hk != null) hk.send(action);
+    }
+
+    public void webMeta(String title, String chapter) {
+        webTitle = title == null || title.isEmpty() ? "Narrato" : title;
+        webChapter = chapter == null ? "" : chapter;
+        if (webActive) publish();
+    }
+
+    public void webState(String state) {
+        boolean playing = "playing".equals(state);
+        if (playing) {
+            if (wantPlay) pause();
+            webActive = true;
+            webPlaying = true;
+            if (webLock == null) {
+                webLock = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "narrato:web");
+                webLock.setReferenceCounted(false);
+            }
+            webLock.acquire(6 * 60 * 60_000L);
+            pausedSince = 0;
+            publish();
+            goForeground();
+        } else {
+            if (!webActive) return;
+            webPlaying = false;
+            if (webLock != null && webLock.isHeld()) webLock.release();
+            pausedSince = SystemClock.elapsedRealtime();
+            if ("none".equals(state)) {
+                webActive = false;
+                if (inForeground) { stopForeground(STOP_FOREGROUND_REMOVE); inForeground = false; }
+            }
+            publish();
+        }
+    }
+
     public void setSleep(int minutes) {
         sleepPosMs = -1; h.removeCallbacks(sleepWatch);
         sleepAt = minutes == -1 ? -1 : minutes > 0 ? System.currentTimeMillis() + minutes * 60_000L : 0;
@@ -310,7 +376,24 @@ public class PlaybackService extends Service {
 
     // ---------- lock screen + notification ----------
     private void publish() {
+        if (webActive) {
+            session.setMetadata(new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, webChapter.isEmpty() ? webTitle : webChapter)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "Narrato")
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, webTitle).build());
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                            | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                            | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND)
+                    .setState(webPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                            PlaybackState.PLAYBACK_POSITION_UNKNOWN, webPlaying ? 1f : 0f, SystemClock.elapsedRealtime())
+                    .build());
+            if (inForeground || webPlaying)
+                getSystemService(NotificationManager.class).notify(NOTE_ID, buildNote(webPlaying));
+            return;
+        }
         boolean playing = wantPlay;
+        if (book == null || book.srcs.isEmpty() || ch >= book.names.size()) return;
         session.setMetadata(new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, book.names.get(ch))
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, book.title)
@@ -338,8 +421,8 @@ public class PlaybackService extends Service {
     private Notification buildNote(boolean playing) {
         Notification.Builder b = new Notification.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_note)
-                .setContentTitle(book.names.get(ch))
-                .setContentText(book.title)
+                .setContentTitle(webActive ? (webChapter.isEmpty() ? webTitle : webChapter) : (ch < book.names.size() ? book.names.get(ch) : book.title))
+                .setContentText(webActive ? webTitle : book.title)
                 .setContentIntent(session.getController().getSessionActivity())
                 .setDeleteIntent(act(A_STOP, 4))
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -354,6 +437,7 @@ public class PlaybackService extends Service {
     }
 
     private void goForeground() {
+        if (inForeground) { getSystemService(NotificationManager.class).notify(NOTE_ID, buildNote(true)); return; }
         Notification n = buildNote(true);
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -366,6 +450,7 @@ public class PlaybackService extends Service {
 
     @Override public void onTaskRemoved(Intent rootIntent) {
         save();
+        if (webActive) { webPlaying = false; webActive = false; if (webLock != null && webLock.isHeld()) webLock.release(); publish(); }
         if (!wantPlay) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); }
     }
 
@@ -373,6 +458,7 @@ public class PlaybackService extends Service {
         save();
         h.removeCallbacksAndMessages(null);
         if (noisyRegistered) { try { unregisterReceiver(noisy); } catch (Exception ignored) { } }
+        if (webLock != null && webLock.isHeld()) webLock.release();
         am.abandonAudioFocusRequest(focus);
         session.release();
         if (mp != null) mp.release();
