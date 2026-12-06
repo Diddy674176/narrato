@@ -160,6 +160,10 @@ def make_handler(lib: Library, access_code: str):
                     return self._send_file(folder / parts[4], dl)
                 if len(parts) == 4 and parts[3] == "zip":
                     return self._zip(book, folder)
+                if len(parts) == 4 and parts[3] == "readalong":
+                    if not (folder / "readalong.json").exists():
+                        return self._error(404, "This book has no read-along file.")
+                    return self._send_file(folder / "readalong.json")
             return self._error(404, "Not found")
 
         def _zip(self, book, folder: Path):
@@ -170,6 +174,8 @@ def make_handler(lib: Library, access_code: str):
                         z.write(folder / c["file"], f"{book['title']}/{c['file']}")
                 if (folder / "playlist.m3u").exists():
                     z.write(folder / "playlist.m3u", f"{book['title']}/playlist.m3u")
+                if (folder / "readalong.json").exists():
+                    z.write(folder / "readalong.json", f"{book['title']}/readalong.json")
             try:
                 self._send_file(tmp, f"{book['title']}.zip")
             finally:
