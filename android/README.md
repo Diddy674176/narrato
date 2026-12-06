@@ -1,18 +1,15 @@
 # Narrato for Android
 
-The Narrato web app (everything in ../src) packaged as an Android app, plus an **Audiobooks** tab:
-a native player for finished audiobooks (MP3/M4B/M4A, or Narrato Brain output with readalong.json)
-that keeps playing with the screen off, remembers the spot in each book, and highlights the text as it reads.
+The phone side of Narrato. It makes no speech itself: books are turned into audiobooks by
+Narrato Brain on the PC (../brain).
 
-- The web app is served from inside the APK at https://appassets.androidplatform.net/narrato/ with the
-  cross-origin isolation headers, so the in-browser Kokoro voice gets WASM threads without a service worker.
-- `src/lib/player/mediaSession.ts` tells the app what the AI voice is reading (window.Native.webMeta/webState);
-  the app then holds a foreground service + wake lock so reading continues with the screen off, and routes
-  lock-screen buttons back through window.narratoMedia(action).
-- The Audiobooks tab is `public/audiobooks/index.html` in a frame (src/ui/screens/AudiobooksScreen.tsx).
-
-- `app/src/main/java/...` plain Android (no AndroidX): `PlaybackService` (MediaPlayer + MediaSession +
-  media notification, foreground service, saves chapter/position/speed every 2 s) and `MainActivity` (WebView UI + JS bridge).
+- **My PC** tab: connect to Narrato Brain (address + access code), send a book file, watch progress,
+  and download finished audiobooks (every chapter MP3 plus readalong.json) into the app.
+- **Audiobooks** tab: native player that keeps playing with the screen off (foreground media service,
+  MediaSession, lock-screen controls), remembers the spot and speed in each book, sleep timer, and
+  read-along highlighting when a book has a readalong.json. Also plays MP3/M4B/M4A files or folders
+  already on the phone (M4B chapters are read from the file).
+- UI: `app/src/main/assets/www/index.html` in a WebView, talking to Java through `window.Native`.
 - A built-in book is optional and NOT in git: pass BOOK_ASSETS (www/book.json + audio/chNN.mp3) to build.sh.
 
 ## Making book.json (sentence timings)
@@ -23,4 +20,4 @@ narrato does not store line timings, so they are recovered after the fact:
 3. `tools/make_book.py timed.json app/src/main/assets CHAPTER_MP3_DIR` writes book.json and copies the audio.
 
 ## Build
-`./build.sh` runs `vite build`, then aapt2, javac, d8, zipalign and apksigner straight from an Android SDK (no Gradle). See the top of the script for its environment variables.
+`./build.sh` runs aapt2, javac, d8, zipalign and apksigner straight from an Android SDK (no Gradle). See the top of the script for its environment variables.

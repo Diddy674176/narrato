@@ -203,7 +203,8 @@ public class PlaybackService extends Service {
                 try (AssetFileDescriptor fd = getAssets().openFd(src.substring(6))) {
                     mp.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
                 }
-            } else mp.setDataSource(this, android.net.Uri.parse(src));
+            } else if (src.startsWith("file:")) mp.setDataSource(src.substring(5));
+            else mp.setDataSource(this, android.net.Uri.parse(src));
         } catch (Exception e) { wantPlay = false; error = "This file can't be opened. It may have been moved or deleted."; publish(); return; }
         error = null;
         mp.setOnPreparedListener(p -> {

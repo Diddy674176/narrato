@@ -37,7 +37,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final int PICK_FILES = 11, PICK_FOLDER = 12, WEB_FILE = 13;
+    private static final int PICK_FILES = 11, PICK_FOLDER = 12, WEB_FILE = 13, PICK_SEND = 14;
+    private String[] pendingSend;
     /** The Narrato web app ships inside the APK and is served from this made-up https origin. */
     static final String HOST = "appassets.androidplatform.net";
     private ValueCallback<Uri[]> fileCallback;
@@ -82,7 +83,7 @@ public class MainActivity extends Activity {
         });
         setContentView(web);
         PlaybackService.webHook = action -> js("window.narratoMedia && window.narratoMedia(" + JSONObject.quote(action) + ")");
-        web.loadUrl("https://" + HOST + "/narrato/index.html");
+        web.loadUrl("file:///android_asset/www/index.html");
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
     }
@@ -153,6 +154,7 @@ public class MainActivity extends Activity {
     }
 
     private void js(String code) { main.post(() -> web.evaluateJavascript(code, null)); }
+    private void pcMsg(String msg) { js("window.onPcMsg && window.onPcMsg(" + JSONObject.quote(msg) + ")"); }
     private void tell(String msg) { js("window.onImport && window.onImport(" + JSONObject.quote(msg) + ")"); }
 
     // ---------- adding books ----------
@@ -167,6 +169,20 @@ public class MainActivity extends Activity {
             ValueCallback<Uri[]> cb = fileCallback;
             fileCallback = null;
             if (cb != null) cb.onReceiveValue(multi(res, data));
+            return;
+        }
+        if (req == PICK_SEND) {
+            String[] cfg = pendingSend;
+            pendingSend = null;
+            if (res != RESULT_OK || data == null || data.getData() == null || cfg == null) { pcMsg(""); return; }
+            Uri u = data.getData();
+            String name = displayName(u);
+            new Thread(() -> {
+                String[] r = Pc.upload(this, cfg[0], cfg[1], u, name, cfg[2], this::pcMsg);
+                if (r[0].equals("201") || r[0].equals("200")) pcMsg("Sent “" + name + "”. Your PC is making the audiobook now.");
+                else pcMsg(r[0].equals("0") ? r[1] : Pc.errorText(r[1]));
+                js("window.onPcChanged && window.onPcChanged()");
+            }).start();
             return;
         }
         if (res != RESULT_OK || data == null) { tell(""); return; }
@@ -372,6 +388,33 @@ public class MainActivity extends Activity {
             } catch (Exception e) { return "{\"ready\":false}"; }
         }
         @JavascriptInterface public void open(String id) { on(s -> s.openBook(id)); }
+
+        /** Asks Narrato Brain something; the answer comes back as window.onPc(id, status, body). */
+        @JavascriptInterface public void pc(int id, String address, String code, String method, String path) {
+            new Thread(() -> {
+                String[] r = Pc.call(address, code, method, path);
+                js("window.onPc && window.onPc(" + id + "," + r[0] + "," + JSONObject.quote(r[1]) + ")");
+            }).start();
+        }
+        @JavascriptInterface public void pcSend(String address, String code, String voice) {
+            main.post(() -> {
+                pendingSend = new String[]{address, code, voice};
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                try { startActivityForResult(i, PICK_SEND); } catch (Exception e) { pcMsg("This phone has no file picker."); }
+            });
+        }
+        @JavascriptInterface public void pcDownload(String address, String code, String bookId) {
+            new Thread(() -> {
+                try {
+                    Library.Book b = Pc.download(MainActivity.this, address, code, bookId, MainActivity.this::pcMsg);
+                    Library.add(MainActivity.this, b);
+                    pcMsg("“" + b.title + "” is in Audiobooks" + (b.text != null ? ", with read-along." : "."));
+                    js("window.onPcChanged && window.onPcChanged(" + JSONObject.quote(b.id) + ")");
+                } catch (Exception e) {
+                    pcMsg(e.getMessage() == null ? "Download failed." : e.getMessage());
+                }
+            }).start();
+        }
         @JavascriptInterface public void webMeta(String title, String chapter) { on(s -> s.webMeta(title, chapter)); }
         @JavascriptInterface public void webState(String state) { on(s -> s.webState(state)); }
         @JavascriptInterface public void play() { on(PlaybackService::play); }

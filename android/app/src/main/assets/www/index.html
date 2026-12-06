@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Audiobooks</title>
+<title>Narrato</title>
 <link rel="stylesheet" href="fonts.css">
 <style>
 /* VOICE: quiet, bedside, a book you fall asleep to.
@@ -83,6 +83,25 @@ svg.i{width:26px;height:26px;fill:currentColor}
 .adds button{border:1px dashed var(--acc);color:var(--acc);font-weight:600;font-size:16px;min-height:56px}
 #libstatus{color:var(--dim);font-size:14px;min-height:22px;margin-top:10px}
 #lib .help{color:var(--dim);font-size:14px;margin-top:16px;line-height:1.5}
+body{padding-bottom:64px}
+#nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-top:1px solid var(--line);z-index:4}
+#nav button{font-size:15px;color:var(--dim);border-radius:0;min-height:58px;font-weight:600}
+#nav button.on{color:var(--acc)}
+#pc h1{font-size:28px;margin:6px 0 4px}
+#pc .lead{color:var(--dim);margin:0 0 16px;font-size:15px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+.card label{display:block;font-size:14px;color:var(--dim);margin:0 0 4px}
+.card input,.card select{width:100%;font:inherit;font-size:16px;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;margin-bottom:12px}
+.btn{width:100%;background:var(--acc);color:var(--bg);font-weight:600;font-size:16px;min-height:52px}
+.btn.ghost{background:none;color:var(--acc);border:1px solid var(--acc)}
+#pcmsg{color:var(--dim);font-size:14px;min-height:22px;margin:4px 0 12px}
+.pcb{display:flex;gap:10px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.pcb:first-child{border-top:0}
+.pcb .t{flex:1}
+.pcb .t b{display:block;font-weight:600}
+.pcb .t span{color:var(--dim);font-size:14px}
+.pcb button{border:1px solid var(--acc);color:var(--acc);padding:0 14px;font-size:15px;font-weight:600}
+.pcb button:disabled{opacity:.5}
 @media (prefers-reduced-motion:reduce){.s{transition:none}}
 </style>
 </head>
@@ -95,6 +114,23 @@ svg.i{width:26px;height:26px;fill:currentColor}
   <div id="libstatus"></div>
   <p class="help">Works with MP3, M4B and M4A audiobooks. A book of many files becomes one book with a chapter for each file. For read-along highlighting, add a book folder made by narrato (it has a readalong.json file in it).</p>
 </div>
+<div class="wrap hide" id="pc">
+  <h1>My PC</h1>
+  <p class="lead">Your PC turns books into audiobooks with Narrato Brain. Send it a book here, then download the finished audiobook to listen.</p>
+  <div class="card" id="conn">
+    <label for="addr">PC address</label><input id="addr" inputmode="url" autocomplete="off" placeholder="100.121.123.97:8765">
+    <label for="code">Access code</label><input id="code" autocomplete="off" autocapitalize="characters" placeholder="Shown in the Narrato Brain window">
+    <button class="btn ghost" id="connect">Connect</button>
+  </div>
+  <div id="pcmsg"></div>
+  <div class="card hide" id="sendcard">
+    <label for="voice">Voice</label><select id="voice"></select>
+    <button class="btn" id="send">Send a book to my PC</button>
+    <p style="color:var(--dim);font-size:14px;margin:10px 0 0">PDF, EPUB, TXT, DOCX, Markdown or HTML.</p>
+  </div>
+  <div class="card hide" id="pcbookscard"><div id="pcbooks"></div></div>
+</div>
+<nav id="nav"><button id="navListen" class="on">Audiobooks</button><button id="navPc">My PC</button></nav>
 <div class="wrap hide" id="home">
   <header><button class="back" id="toLib" aria-label="Library"><svg class="i" viewBox="0 0 24 24"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button><h1 id="booktitle">UNMEASURED</h1><button class="pill" id="openRead">Read along</button></header>
   <div id="ringbox">
@@ -141,10 +177,45 @@ const nice=t=>String(t).replace(/^CHAPTER ([A-Z-]+)/,(m,w)=>'Chapter '+w.toLower
 
 /* ---------- screens ---------- */
 function show(name){
-  $('lib').classList.toggle('hide',name!=='lib');$('home').classList.toggle('hide',name!=='player');
-  pref('unm-screen',name);window.scrollTo(0,0);
+  $('lib').classList.toggle('hide',name!=='lib');$('home').classList.toggle('hide',name!=='player');$('pc').classList.toggle('hide',name!=='pc');
+  $('navListen').classList.toggle('on',name!=='pc');$('navPc').classList.toggle('on',name==='pc');
+  if(name!=='pc')pref('unm-screen',name);window.scrollTo(0,0);
   if(name==='lib')loadLibrary();
+  if(name==='pc')pcRefresh(true);
 }
+$('navListen').onclick=()=>show(book&&pref('unm-screen')==='player'?'player':'lib');
+$('navPc').onclick=()=>show('pc');
+
+/* ---------- My PC (Narrato Brain) ---------- */
+let pcSeq=0,pcBooks=[],pcTimer=0;const pcWait={};
+window.onPc=(id,st,body)=>{const f=pcWait[id];delete pcWait[id];if(f)f(st,body)};
+const pcCall=(method,path)=>new Promise(r=>{const id=++pcSeq;pcWait[id]=(st,body)=>{let j=null;try{j=JSON.parse(body)}catch(e){}r({st,j,body})};N.pc(id,$('addr').value,$('code').value,method,path)});
+const pcSay=t=>{$('pcmsg').textContent=t};
+window.onPcMsg=t=>pcSay(t);
+window.onPcChanged=id=>{pcRefresh(false);if(id)loadLibrary()};
+$('addr').value=pref('pc-addr')||'';$('code').value=pref('pc-code')||'';
+$('connect').onclick=async()=>{pref('pc-addr',$('addr').value.trim());pref('pc-code',$('code').value.trim().toUpperCase());$('code').value=pref('pc-code');await pcRefresh(true)};
+async function pcRefresh(withVoices){
+  clearTimeout(pcTimer);
+  if(!$('addr').value.trim()){pcSay('Type the address shown in the Narrato Brain window on your PC.');return}
+  if(withVoices)pcSay('Connecting…');
+  const r=await pcCall('GET','/api/books');
+  if(r.st!==200){pcSay(r.st===0?r.body:(r.j&&r.j.error)||'Your PC answered with an error.');$('sendcard').classList.add('hide');$('pcbookscard').classList.add('hide');return}
+  if(withVoices){pcSay('Connected to your PC.');const v=await pcCall('GET','/api/voices');
+    if(v.st===200&&v.j){const cur=pref('pc-voice')||v.j.default;$('voice').innerHTML=v.j.voices.map(x=>`<option value="${esc(x.id)}"${x.id===cur?' selected':''}>${esc(x.label||x.id)}</option>`).join('')}}
+  $('sendcard').classList.remove('hide');
+  pcBooks=(r.j&&r.j.books)||[];
+  let have=[];try{have=JSON.parse(N.library()).map(b=>b.id)}catch(e){}
+  $('pcbookscard').classList.toggle('hide',!pcBooks.length);
+  $('pcbooks').innerHTML=pcBooks.map(b=>{
+    const st=b.status==='done'?`Ready · ${b.chapters.length} chapters${b.seconds?' · '+hm(b.seconds):''}`:b.status==='failed'?'Something went wrong on the PC':b.status==='working'?`Making audio… ${Math.round((b.progress||0)*100)}%`:'Waiting its turn';
+    const got=have.includes('pc-'+b.id);
+    return `<div class="pcb"><div class="t"><b>${esc(b.title||b.file||'Book')}</b><span>${esc(st)}</span></div>${b.status==='done'?`<button data-dl="${esc(b.id)}"${got?' disabled':''}>${got?'On phone':'Download'}</button>`:''}</div>`}).join('');
+  if(!$('pc').classList.contains('hide')&&pcBooks.some(b=>b.status==='working'||b.status==='queued'||b.status==='waiting'))pcTimer=setTimeout(()=>pcRefresh(false),5000);
+}
+$('voice').onchange=()=>pref('pc-voice',$('voice').value);
+$('send').onclick=()=>{pcSay('');N.pcSend($('addr').value,$('code').value,$('voice').value)};
+$('pcbooks').addEventListener('click',e=>{const b=e.target.closest('[data-dl]');if(!b)return;b.disabled=true;b.textContent='Downloading';N.pcDownload($('addr').value,$('code').value,b.dataset.dl)});
 function loadLibrary(){
   try{books=JSON.parse(N.library())}catch(e){books=[]}
   const playingId=S.book;
@@ -275,7 +346,7 @@ $('openRead').onclick=()=>{openReader();pref('unm-reader','1')};
 $('closeRead').onclick=()=>{closeReader();pref('unm-reader','0')};
 window.onBack=()=>{
   if($('reader').classList.contains('open')){closeReader();pref('unm-reader','0');return true}
-  if(!$('home').classList.contains('hide')){show('lib');return true}
+  if(!$('home').classList.contains('hide')||!$('pc').classList.contains('hide')){show('lib');return true}
   return false};
 let size=+pref('unm-size')||18;
 const applySize=()=>{$('page').style.fontSize=size+'px'};applySize();

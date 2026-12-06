@@ -67,6 +67,11 @@ public final class Library {
 
     static String readSource(Context c, String src) throws Exception {
         if (src.startsWith("asset:")) return readAsset(c, src.substring(6));
+        if (src.startsWith("file:")) {
+            try (InputStream in = new java.io.FileInputStream(src.substring(5))) {
+                return new String(PlaybackService.readAll(in), "UTF-8");
+            }
+        }
         try (InputStream in = c.getContentResolver().openInputStream(Uri.parse(src))) {
             return new String(PlaybackService.readAll(in), "UTF-8");
         }
@@ -120,7 +125,8 @@ public final class Library {
     public static synchronized void add(Context c, Book b) {
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         try {
-            JSONArray a = new JSONArray(p.getString("books", "[]"));
+            JSONArray old = new JSONArray(p.getString("books", "[]")), a = new JSONArray();
+            for (int i = 0; i < old.length(); i++) if (!old.getJSONObject(i).getString("id").equals(b.id)) a.put(old.get(i));
             a.put(b.toJson());
             p.edit().putString("books", a.toString()).apply();
         } catch (Exception ignored) { }
@@ -133,6 +139,12 @@ public final class Library {
             for (int i = 0; i < a.length(); i++) if (!a.getJSONObject(i).getString("id").equals(id)) keep.put(a.get(i));
             p.edit().putString("books", keep.toString()).apply();
         } catch (Exception ignored) { }
+        if (id.startsWith("pc-")) {  // downloaded from the PC: the files are ours to delete
+            java.io.File dir = new java.io.File(c.getExternalFilesDir(null), "books/" + id.substring(3));
+            java.io.File[] fs = dir.listFiles();
+            if (fs != null) for (java.io.File f : fs) f.delete();
+            dir.delete();
+        }
     }
 
     /** Duration in seconds plus album and title tags, read from the file itself. */
@@ -143,7 +155,8 @@ public final class Library {
                 try (AssetFileDescriptor fd = c.getAssets().openFd(src.substring(6))) {
                     r.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
                 }
-            } else r.setDataSource(c, Uri.parse(src));
+            } else if (src.startsWith("file:")) r.setDataSource(src.substring(5));
+            else r.setDataSource(c, Uri.parse(src));
             String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
             return new String[]{d, r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
                     r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)};
