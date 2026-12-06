@@ -24,7 +24,8 @@ final class Pc {
         String a = address.trim();
         if (a.endsWith("/")) a = a.substring(0, a.length() - 1);
         if (!a.startsWith("http://") && !a.startsWith("https://")) a = "http://" + a;
-        if (!a.matches("^https?://[^/]+:\\d+.*$") && !a.matches("^https?://[^/]+/.*$")) a = a + ":8765";
+        // A bare address gets Narrato Brain's port; https (e.g. "tailscale serve") uses its own.
+        if (a.startsWith("http://") && !a.matches("^http://[^/]+:\\d+.*$")) a = a + ":8765";
         return a;
     }
 
