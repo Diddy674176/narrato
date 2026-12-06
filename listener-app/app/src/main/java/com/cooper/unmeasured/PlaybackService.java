@@ -43,8 +43,8 @@ public class PlaybackService extends Service {
     static final int NOTE_ID = 7;
 
     private final Handler h = new Handler(Looper.getMainLooper());
-    private final List<String> names = new ArrayList<>();
-    private final List<String> files = new ArrayList<>();
+    volatile Library.Book book;
+    volatile String bookId = Library.BUILTIN;
     private MediaPlayer mp;
     private MediaSession session;
     private AudioManager am;
@@ -56,6 +56,7 @@ public class PlaybackService extends Service {
     volatile float rate = 1f;
     volatile long durMs = 0;
     private long pendingSeek = 0;
+    volatile String error = null;
     /** 0 = off, -1 = end of chapter, otherwise clock time (ms) to stop at. */
     volatile long sleepAt = 0;
     private boolean pausedByFocus = false, noisyRegistered = false, inForeground = false;
@@ -81,14 +82,9 @@ public class PlaybackService extends Service {
         super.onCreate();
         instance = this;
         prefs = getSharedPreferences("progress", MODE_PRIVATE);
-        try (InputStream in = getAssets().open("www/book.json")) {
-            byte[] b = readAll(in);
-            JSONArray chs = new JSONObject(new String(b, "UTF-8")).getJSONArray("chapters");
-            for (int i = 0; i < chs.length(); i++) {
-                names.add(chs.getJSONObject(i).getString("name"));
-                files.add(chs.getJSONObject(i).getString("file"));
-            }
-        } catch (Exception e) { throw new RuntimeException(e); }
+        bookId = prefs.getString("current", Library.BUILTIN);
+        book = Library.get(this, bookId);
+        if (book == null) { bookId = Library.BUILTIN; book = Library.get(this, bookId); }
 
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -117,9 +113,35 @@ public class PlaybackService extends Service {
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE));
         session.setActive(true);
 
-        rate = prefs.getFloat("rate", 1f);
-        load(Math.max(0, Math.min(names.size() - 1, prefs.getInt("ch", 0))), prefs.getLong("pos", 0), false);
+        restore();
         h.postDelayed(ticker, 2000);
+    }
+
+    private void restore() {
+        rate = prefs.getFloat(bookId + ".rate", prefs.getFloat("rate", 1f));
+        int c = prefs.getInt(bookId + ".ch", Library.BUILTIN.equals(bookId) ? prefs.getInt("ch", 0) : 0);
+        long p = prefs.getLong(bookId + ".pos", Library.BUILTIN.equals(bookId) ? prefs.getLong("pos", 0) : 0);
+        load(Math.max(0, Math.min(book.srcs.size() - 1, c)), p, false);
+    }
+
+    /** Switch to another book, picking up where that book was left. */
+    public void openBook(String id) {
+        if (id.equals(bookId) && mp != null) return;
+        Library.Book b = Library.get(this, id);
+        if (b == null || b.srcs.isEmpty()) return;
+        if (wantPlay) pause();
+        save();
+        sleepAt = 0;
+        sleepPosMs = -1;
+        book = b; bookId = id;
+        prefs.edit().putString("current", id).apply();
+        restore();
+    }
+
+    /** Called when a book is removed from the library. */
+    public void bookRemoved(String id) {
+        prefs.edit().remove(id + ".ch").remove(id + ".pos").remove(id + ".rate").apply();
+        if (id.equals(bookId)) { pause(); bookId = ""; openBook(Library.BUILTIN); }
     }
 
     static byte[] readAll(InputStream in) throws java.io.IOException {
@@ -142,7 +164,7 @@ public class PlaybackService extends Service {
 
     // ---------- player ----------
     private void load(int i, long posMs, boolean autoplay) {
-        if (i < 0 || i >= files.size()) return;
+        if (i < 0 || i >= book.srcs.size()) return;
         ch = i; prepared = false; durMs = 0; pendingSeek = Math.max(0, posMs);
         wantPlay = autoplay;
         if (mp != null) { mp.release(); mp = null; }
@@ -151,9 +173,15 @@ public class PlaybackService extends Service {
         mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
         final MediaPlayer me = mp;
-        try (AssetFileDescriptor fd = getAssets().openFd("audio/" + files.get(i))) {
-            mp.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
-        } catch (Exception e) { return; }
+        String src = book.srcs.get(i);
+        try {
+            if (src.startsWith("asset:")) {
+                try (AssetFileDescriptor fd = getAssets().openFd(src.substring(6))) {
+                    mp.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
+                }
+            } else mp.setDataSource(this, android.net.Uri.parse(src));
+        } catch (Exception e) { wantPlay = false; error = "This file can't be opened. It may have been moved or deleted."; publish(); return; }
+        error = null;
         mp.setOnPreparedListener(p -> {
             if (me != mp) return;
             prepared = true; durMs = p.getDuration();
@@ -164,10 +192,10 @@ public class PlaybackService extends Service {
         mp.setOnCompletionListener(p -> {
             if (me != mp) return;
             if (sleepAt == -1) { sleepAt = 0; wantPlay = false; load(ch + 1, 0, false); afterPause(); return; }
-            if (ch + 1 < files.size()) load(ch + 1, 0, true);
+            if (ch + 1 < book.srcs.size()) load(ch + 1, 0, true);
             else { wantPlay = false; load(0, 0, false); afterPause(); }
         });
-        mp.setOnErrorListener((p, what, extra) -> { wantPlay = false; publish(); return true; });
+        mp.setOnErrorListener((p, what, extra) -> { wantPlay = false; error = "This file can't be played."; publish(); return true; });
         mp.prepareAsync();
         publish();
         save();
@@ -226,7 +254,7 @@ public class PlaybackService extends Service {
     }
 
     public void seek(int i, double sec, boolean autoplay) {
-        if (i < 0 || i >= files.size()) return;
+        if (i < 0 || i >= book.srcs.size()) return;
         long ms = (long) (sec * 1000);
         if (i == ch && mp != null) { seekMs(ms); if (autoplay && !wantPlay) play(); }
         else load(i, ms, autoplay);
@@ -253,23 +281,42 @@ public class PlaybackService extends Service {
         save(); publish();
     }
 
+    private long sleepPosMs = -1;
+    private final Runnable sleepWatch = new Runnable() {
+        @Override public void run() {
+            if (sleepAt != -1 || sleepPosMs < 0) return;
+            if (pos() >= sleepPosMs) { sleepAt = 0; sleepPosMs = -1; pause(); return; }
+            h.postDelayed(this, 250);
+        }
+    };
+
+    /** End-of-chapter sleep for a single file with chapters inside: stop when playback reaches ms. */
+    public void setSleepAtPosition(long ms) {
+        sleepAt = -1; sleepPosMs = ms;
+        h.removeCallbacks(sleepWatch);
+        h.post(sleepWatch);
+    }
+
     public void setSleep(int minutes) {
+        sleepPosMs = -1; h.removeCallbacks(sleepWatch);
         sleepAt = minutes == -1 ? -1 : minutes > 0 ? System.currentTimeMillis() + minutes * 60_000L : 0;
     }
 
     void save() {
-        prefs.edit().putInt("ch", ch).putLong("pos", pos()).putFloat("rate", rate).apply();
+        if (bookId.isEmpty()) return;
+        prefs.edit().putString("current", bookId).putInt(bookId + ".ch", ch).putLong(bookId + ".pos", pos())
+                .putFloat(bookId + ".rate", rate).putLong(bookId + ".at", System.currentTimeMillis()).apply();
     }
 
     // ---------- lock screen + notification ----------
     private void publish() {
         boolean playing = wantPlay;
         session.setMetadata(new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, names.get(ch))
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "UNMEASURED")
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, "Book One: The Stranger of Eldrath")
+                .putString(MediaMetadata.METADATA_KEY_TITLE, book.names.get(ch))
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, book.title)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, book.title)
                 .putLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER, ch + 1)
-                .putLong(MediaMetadata.METADATA_KEY_NUM_TRACKS, names.size())
+                .putLong(MediaMetadata.METADATA_KEY_NUM_TRACKS, book.names.size())
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, durMs).build());
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
@@ -291,8 +338,8 @@ public class PlaybackService extends Service {
     private Notification buildNote(boolean playing) {
         Notification.Builder b = new Notification.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_note)
-                .setContentTitle(names.get(ch))
-                .setContentText("UNMEASURED · Book One")
+                .setContentTitle(book.names.get(ch))
+                .setContentText(book.title)
                 .setContentIntent(session.getController().getSessionActivity())
                 .setDeleteIntent(act(A_STOP, 4))
                 .setVisibility(Notification.VISIBILITY_PUBLIC)

@@ -19,8 +19,9 @@ def gaps(f):
     err=subprocess.run(["ffmpeg","-nostats","-i",f,"-af","silencedetect=noise=-75dB:d=0.1","-f","null","-"],capture_output=True,text=True).stderr
     st=[float(x) for x in re.findall(r"silence_start: ([\d.]+)",err)]; en=[float(x) for x in re.findall(r"silence_end: ([\d.]+)",err)]
     return list(zip(st,en))
-res=[];report=[]
+res=json.load(open(outp))["chapters"] if os.path.exists(outp) else [];report=[]
 for ci,(ch,f) in enumerate(zip(D["chapters"],files)):
+    if ci<len(res): continue
     L=ch["lines"]; n=len(L)
     pcm=np.frombuffer(subprocess.check_output(["ffmpeg","-v","error","-i",f,"-ac","1","-ar","16000","-f","s16le","-"]),np.int16).astype(np.float32)/32768
     T=len(pcm)/16000
